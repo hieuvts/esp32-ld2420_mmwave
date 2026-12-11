@@ -10,7 +10,7 @@ jobs:
     name: Node.js & Docker Check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Validate Docker Compose YAML
         run: docker compose -f server/docker-compose.yml config --quiet
@@ -34,15 +34,15 @@ jobs:
     name: ESP32 C++ Compile Check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # PlatformIO CLI is distributed as a Python package; it downloads the ESP32 C++ compiler
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
       - name: Cache PlatformIO C++ toolchains
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.platformio
           key: ${{ runner.os }}-pio-${{ hashFiles('platformio.ini') }}
