@@ -59,6 +59,9 @@ const recentEvents = db.prepare(`
   LIMIT ?
 `);
 
+const deleteAllEvents = db.prepare(`DELETE FROM radar_events`);
+const resetEventSeq = db.prepare(`DELETE FROM sqlite_sequence WHERE name = 'radar_events'`);
+
 const app = express();
 app.use(express.json({ limit: '16kb' }));
 
@@ -101,7 +104,19 @@ app.get('/api/events', (req, res) => {
   });
 });
 
-// 3) Minimal browser page so you can verify overnight collection at http://<proxmox-ip>:8080/
+// 3) Clear all stored events (requires explicit { confirm: "CLEAR" } body)
+app.delete('/api/events', (req, res) => {
+  if (req.body?.confirm !== 'CLEAR') {
+    return res.status(400).json({ ok: false, error: 'Confirmation required' });
+  }
+  const result = deleteAllEvents.run();
+  resetEventSeq.run();
+  const deleted = Number(result.changes || 0);
+  console.log(`[${new Date().toISOString()}] Cleared ${deleted} radar_events rows (ip=${req.ip || ''})`);
+  res.json({ ok: true, deleted });
+});
+
+// 4) Minimal browser page so you can verify overnight collection at http://<proxmox-ip>:8080/
 app.get('/', (_req, res) => {
   const summary = countEvents.get();
   const hourly = hourlySummary.all();
@@ -143,16 +158,31 @@ app.get('/', (_req, res) => {
   <title>LD2420 Radar Collector</title>
   <style>
     body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; max-width: 820px; margin: 24px auto; padding: 0 16px; }
-    h1 { font-size: 1.25rem; margin-bottom: 4px; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    h1 { font-size: 1.25rem; margin: 0 0 4px; }
     .meta { color: #94a3b8; font-size: 0.9rem; margin-bottom: 20px; }
     table { width: 100%; border-collapse: collapse; margin-bottom: 24px; font-size: 0.9rem; background: #1e293b; border-radius: 8px; overflow: hidden; }
     th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid #334155; }
     th { background: #0b1120; color: #94a3b8; font-weight: 600; }
     code { background: #1e293b; padding: 2px 6px; border-radius: 4px; }
+    .btn { cursor: pointer; border-radius: 6px; padding: 7px 13px; font-size: 0.85rem; font-weight: 600; border: 1px solid transparent; }
+    .btn-danger { background: #7f1d1d; color: #fecaca; border-color: #dc2626; }
+    .btn-danger:hover:not(:disabled) { background: #991b1b; }
+    .btn-danger:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-cancel { background: #334155; color: #e2e8f0; }
+    .btn-cancel:hover { background: #475569; }
+    dialog { background: #1e293b; color: #e2e8f0; border: 1px solid #ef4444; border-radius: 10px; max-width: 420px; padding: 20px; box-shadow: 0 20px 40px rgba(0,0,0,0.6); }
+    dialog::backdrop { background: rgba(2, 6, 23, 0.75); }
+    .warn-title { color: #f87171; font-weight: 700; font-size: 1.05rem; margin: 0 0 10px; }
+    .warn-body { color: #cbd5e1; font-size: 0.9rem; line-height: 1.45; margin-bottom: 18px; }
+    .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
   </style>
 </head>
 <body>
-  <h1>LD2420 Radar Overnight Collector</h1>
+  <div class="topbar">
+    <h1>LD2420 Radar Overnight Collector</h1>
+    <button id="clearBtn" class="btn btn-danger" ${summary.total === 0 ? 'disabled' : ''}>Clear Database</button>
+  </div>
   <div class="meta">
     Total rows: <b>${summary.total}</b> &bull;
     First: <b>${fmt(summary.first_at)}</b> &bull;
@@ -160,6 +190,18 @@ app.get('/', (_req, res) => {
     TZ: <code>${tz}</code> &bull;
     <a href="/api/events?limit=500" style="color:#38bdf8">Raw JSON</a>
   </div>
+
+  <dialog id="confirmDialog">
+    <div class="warn-title">&#9888; Clear Entire Radar Database?</div>
+    <div class="warn-body">
+      This will <b>permanently delete all ${summary.total} recorded event(s)</b> from SQLite and reset the event counter back to <code>#1</code>.<br><br>
+      This action cannot be undone.
+    </div>
+    <div class="dialog-actions">
+      <button id="cancelClearBtn" class="btn btn-cancel" type="button">Cancel</button>
+      <button id="confirmClearBtn" class="btn btn-danger" type="button">Yes, Delete All Data</button>
+    </div>
+  </dialog>
 
   <h3>Hourly Snapshot</h3>
   <table>
@@ -172,6 +214,34 @@ app.get('/', (_req, res) => {
     <thead><tr><th>#</th><th>Time</th><th>State</th><th>Distance</th><th>Mode</th></tr></thead>
     <tbody>${recentRows}</tbody>
   </table>
+
+  <script>
+    const dlg = document.getElementById('confirmDialog');
+    const clearBtn = document.getElementById('clearBtn');
+    const cancelBtn = document.getElementById('cancelClearBtn');
+    const confirmBtn = document.getElementById('confirmClearBtn');
+
+    clearBtn?.addEventListener('click', () => dlg.showModal());
+    cancelBtn?.addEventListener('click', () => dlg.close());
+
+    confirmBtn?.addEventListener('click', async () => {
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = 'Deleting...';
+      try {
+        const res = await fetch('/api/events', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ confirm: 'CLEAR' }),
+        });
+        if (!res.ok) throw new Error('Delete failed: ' + res.status);
+        window.location.reload();
+      } catch (err) {
+        alert(err.message);
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = 'Yes, Delete All Data';
+      }
+    });
+  </script>
 </body>
 </html>`);
 });
