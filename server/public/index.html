@@ -1,95 +1,146 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-bs-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>LD2420 Door Guard — Pattern Report</title>
+  <link rel="stylesheet" href="/vendor/bootstrap/css/bootstrap.min.css">
   <link rel="stylesheet" href="/css/style.css">
 </head>
-<body>
-  <div class="topbar">
-    <h1>LD2420 Door Guard &mdash; Pattern Report</h1>
-    <button id="clearBtn" class="btn btn-danger" disabled>Clear Database</button>
-  </div>
-  <div class="meta" id="metaLine">Loading radar history...</div>
+<body class="bg-body-tertiary">
+  <div class="container py-4" style="max-width: 1080px;">
 
-  <div class="controls">
-    <label>Window:
-      <select id="winSel">
-        <option value="24h">Last 24h</option>
-        <option value="7d" selected>Last 7 days</option>
-        <option value="30d">Last 30 days</option>
-        <option value="all">All time</option>
-      </select>
-    </label>
-    <label title="Visits coming this close (or closer) count as Close Pass instead of a far Passer-by">
-      Close door &le; <input id="closeInput" type="number" min="20" max="500" step="5" value="110"> cm
-    </label>
-    <label title="Visits lasting at least this many seconds (including LD2420's ~5s hold delay) count as Lingered">
-      Linger &ge; <input id="lingerInput" type="number" min="4" max="300" step="1" value="15"> s
-    </label>
-    <label class="live-toggle">
-      <input id="liveChk" type="checkbox" checked> Live refresh (5s)
-    </label>
-  </div>
-
-  <div class="cards" id="cardsGrid"></div>
-
-  <h3>24-Hour Activity Pattern</h3>
-  <div class="chart-box">
-    <div class="legend">
-      <span><i class="dot dot-linger"></i><b>Lingered</b> (stayed &ge; threshold)</span>
-      <span><i class="dot dot-close"></i><b>Close Pass</b> (brief, stepped close to door)</span>
-      <span><i class="dot dot-pass"></i><b>Passer-by</b> (brief walk-by farther out)</span>
+    <!-- Header -->
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-1">
+      <h1 class="h4 mb-0 fw-semibold">LD2420 Door Guard &mdash; Pattern Report</h1>
+      <button id="clearBtn" class="btn btn-outline-danger btn-sm" data-bs-toggle="modal" data-bs-target="#confirmModal" disabled>
+        Clear Database
+      </button>
     </div>
-    <div class="bars" id="barsGrid"></div>
-    <div class="bar-labels" id="barLabels"></div>
+    <div id="metaLine" class="text-secondary small mb-3">Loading radar history...</div>
+
+    <!-- Filter & Threshold Controls -->
+    <div class="card border-secondary-subtle mb-3">
+      <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center gap-3 small">
+        <div class="d-flex align-items-center gap-2">
+          <label for="winSel" class="text-secondary mb-0">Window</label>
+          <select id="winSel" class="form-select form-select-sm w-auto">
+            <option value="24h">Last 24h</option>
+            <option value="7d" selected>Last 7 days</option>
+            <option value="30d">Last 30 days</option>
+            <option value="all">All time</option>
+          </select>
+        </div>
+
+        <div class="d-flex align-items-center gap-2" title="Visits coming this close (or closer) count as Close Pass instead of a far Passer-by">
+          <label for="closeInput" class="text-secondary mb-0">Close door &le;</label>
+          <div class="input-group input-group-sm" style="width: 108px;">
+            <input id="closeInput" type="number" class="form-control" min="20" max="500" step="5" value="110">
+            <span class="input-group-text">cm</span>
+          </div>
+        </div>
+
+        <div class="d-flex align-items-center gap-2" title="Visits lasting at least this many seconds (incl. LD2420 ~5s hold delay) count as Lingered">
+          <label for="lingerInput" class="text-secondary mb-0">Linger &ge;</label>
+          <div class="input-group input-group-sm" style="width: 98px;">
+            <input id="lingerInput" type="number" class="form-control" min="4" max="300" step="1" value="15">
+            <span class="input-group-text">s</span>
+          </div>
+        </div>
+
+        <div class="form-check form-switch ms-auto mb-0">
+          <input id="liveChk" class="form-check-input" type="checkbox" role="switch" checked>
+          <label class="form-check-label text-secondary" for="liveChk">Live refresh (5s)</label>
+        </div>
+      </div>
+    </div>
+
+    <!-- Summary Highlight Cards -->
+    <div class="row g-3 mb-4" id="cardsGrid"></div>
+
+    <!-- 24-Hour Chart.js Stacked Bar Chart -->
+    <div class="card border-secondary-subtle mb-4">
+      <div class="card-header d-flex justify-content-between align-items-center py-2">
+        <span class="fw-semibold small">24-Hour Activity Pattern</span>
+        <span class="text-secondary small">Hover bars for occupancy &amp; closest approach</span>
+      </div>
+      <div class="card-body">
+        <div class="chart-wrap">
+          <canvas id="hourlyChart"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- Stitched Visits Table -->
+    <div class="card border-secondary-subtle mb-4">
+      <div class="card-header py-2 fw-semibold small">Recent Visits (Stitched Sessions)</div>
+      <div class="table-responsive">
+        <table class="table table-hover table-sm align-middle mb-0 small">
+          <thead>
+            <tr class="text-secondary">
+              <th>Visit</th>
+              <th>Start Time</th>
+              <th>Pattern</th>
+              <th>Duration</th>
+              <th>Closest</th>
+              <th>Distance Path (cm)</th>
+            </tr>
+          </thead>
+          <tbody id="visitsBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Collapsible Raw SQLite Rows -->
+    <div class="card border-secondary-subtle">
+      <div class="card-header py-2">
+        <a class="text-secondary text-decoration-none fw-semibold small d-block" data-bs-toggle="collapse" href="#rawCollapse" role="button" aria-expanded="false">
+          &#9662; Latest 30 Raw Sensor Rows (SQLite)
+        </a>
+      </div>
+      <div class="collapse" id="rawCollapse">
+        <div class="table-responsive">
+          <table class="table table-hover table-sm align-middle mb-0 small">
+            <thead>
+              <tr class="text-secondary">
+                <th>#</th>
+                <th>Time</th>
+                <th>State</th>
+                <th>Distance</th>
+                <th>Mode</th>
+                <th>Source IP</th>
+              </tr>
+            </thead>
+            <tbody id="rawBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
   </div>
 
-  <h3>Recent Visits (Stitched Sessions)</h3>
-  <table>
-    <thead>
-      <tr>
-        <th>Visit</th>
-        <th>Start Time</th>
-        <th>Pattern</th>
-        <th>Duration</th>
-        <th>Closest</th>
-        <th>Distance Path (cm)</th>
-      </tr>
-    </thead>
-    <tbody id="visitsBody"></tbody>
-  </table>
-
-  <details>
-    <summary>Latest 30 Raw Sensor Rows (SQLite)</summary>
-    <table>
-      <thead>
-        <tr>
-          <th>#</th>
-          <th>Time</th>
-          <th>State</th>
-          <th>Distance</th>
-          <th>Mode</th>
-          <th>Source IP</th>
-        </tr>
-      </thead>
-      <tbody id="rawBody"></tbody>
-    </table>
-  </details>
-
-  <dialog id="confirmDialog">
-    <div class="warn-title">&#9888; Clear Entire Radar Database?</div>
-    <div class="warn-body">
-      This will <b>permanently delete all <span id="delCount">0</span> recorded event(s)</b> from SQLite and reset the event counter back to <code>#1</code>.<br><br>
-      This action cannot be undone.
+  <!-- Bootstrap Confirmation Modal for Clear Database -->
+  <div class="modal fade" id="confirmModal" tabindex="-1" aria-labelledby="confirmModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content border-danger">
+        <div class="modal-header border-secondary-subtle">
+          <h5 class="modal-title text-danger fw-semibold" id="confirmModalLabel">&#9888; Clear Entire Radar Database?</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body small text-body-secondary">
+          This will <strong class="text-body">permanently delete all <span id="delCount">0</span> recorded event(s)</strong>
+          from SQLite and reset the event counter back to <code>#1</code>.<br><br>
+          This action cannot be undone.
+        </div>
+        <div class="modal-footer border-secondary-subtle">
+          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="button" id="confirmClearBtn" class="btn btn-danger btn-sm">Yes, Delete All Data</button>
+        </div>
+      </div>
     </div>
-    <div class="dialog-actions">
-      <button id="cancelClearBtn" class="btn btn-cancel" type="button">Cancel</button>
-      <button id="confirmClearBtn" class="btn btn-danger" type="button">Yes, Delete All Data</button>
-    </div>
-  </dialog>
+  </div>
 
+  <script src="/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
+  <script src="/vendor/chartjs/chart.umd.js"></script>
   <script src="/js/app.js"></script>
 </body>
 </html>

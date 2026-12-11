@@ -2,8 +2,13 @@ const winSel = document.getElementById('winSel');
 const closeInput = document.getElementById('closeInput');
 const lingerInput = document.getElementById('lingerInput');
 const liveChk = document.getElementById('liveChk');
-const dlg = document.getElementById('confirmDialog');
 const clearBtn = document.getElementById('clearBtn');
+const modalEl = document.getElementById('confirmModal');
+const confirmModal = bootstrap.Modal.getOrCreateInstance(modalEl);
+
+let isModalOpen = false;
+modalEl.addEventListener('show.bs.modal', () => { isModalOpen = true; });
+modalEl.addEventListener('hidden.bs.modal', () => { isModalOpen = false; });
 
 // Restore saved thresholds from browser localStorage
 if (localStorage.getItem('rg_win')) winSel.value = localStorage.getItem('rg_win');
@@ -28,9 +33,9 @@ function fmtDur(sec) {
 
 function badgeHtml(kind, ongoing) {
   const live = ongoing ? ' • LIVE' : '';
-  if (kind === 'linger') return `<span class="badge b-linger">Lingered${live}</span>`;
-  if (kind === 'close') return `<span class="badge b-close">Close Pass${live}</span>`;
-  return `<span class="badge b-pass">Passer-by${live}</span>`;
+  if (kind === 'linger') return `<span class="badge text-bg-warning">Lingered${live}</span>`;
+  if (kind === 'close') return `<span class="badge text-bg-info">Close Pass${live}</span>`;
+  return `<span class="badge badge-passerby">Passer-by${live}</span>`;
 }
 
 function renderCards(ins, tz, closeCm) {
@@ -67,46 +72,80 @@ function renderCards(ins, tz, closeCm) {
   document.getElementById('cardsGrid').innerHTML = items
     .map(
       (c) =>
-        `<div class="card"><div class="card-label">${c.label}</div><div class="card-val">${c.val}</div><div class="card-sub">${c.sub}</div></div>`
+        `<div class="col-12 col-sm-6 col-lg-3">` +
+        `<div class="card border-secondary-subtle h-100"><div class="card-body py-2 px-3">` +
+        `<div class="text-secondary text-uppercase" style="font-size:0.72rem;letter-spacing:.04em">${c.label}</div>` +
+        `<div class="fs-5 fw-bold my-1">${c.val}</div>` +
+        `<div class="text-secondary" style="font-size:0.78rem">${c.sub}</div>` +
+        `</div></div></div>`
     )
     .join('');
 }
 
+// Persistent Chart.js instance (updated in-place without jarring re-animation on 5s poll)
+let hourlyChart = null;
+let latestHours = [];
+
 function renderChart(hours) {
-  const maxVisits = Math.max(1, ...hours.map((h) => h.visits));
-  const maxBarPx = 115;
+  latestHours = hours;
+  const labels = hours.map((h) => `${h.hour}:00`);
+  const lingerData = hours.map((h) => h.linger);
+  const closeData = hours.map((h) => h.close);
+  const passData = hours.map((h) => h.passerby);
 
-  document.getElementById('barsGrid').innerHTML = hours
-    .map((h) => {
-      if (h.visits === 0) {
-        return '<div class="bar-col"><div class="bar-stack" style="height:2px;background:#334155"></div></div>';
-      }
-      const totalPx = Math.max(8, Math.round((h.visits / maxVisits) * maxBarPx));
-      const pL = (h.linger / h.visits) * totalPx;
-      const pC = (h.close / h.visits) * totalPx;
-      const pP = (h.passerby / h.visits) * totalPx;
-      const tip =
-        `${h.hour}:00 — ${h.visits} visits (${h.linger} lingered, ${h.close} close, ${h.passerby} passer-by), ` +
-        `occupied ${fmtDur(h.occupied_s)}${h.closest_cm ? `, closest ${h.closest_cm} cm` : ''}`;
+  if (hourlyChart) {
+    hourlyChart.data.labels = labels;
+    hourlyChart.data.datasets[0].data = lingerData;
+    hourlyChart.data.datasets[1].data = closeData;
+    hourlyChart.data.datasets[2].data = passData;
+    hourlyChart.update('none');
+    return;
+  }
 
-      return (
-        `<div class="bar-col" title="${tip}">` +
-        `<div class="bar-count">${h.visits}</div>` +
-        `<div class="bar-stack" style="height:${totalPx}px">` +
-        (h.passerby ? `<div class="seg-pass" style="height:${pP}px"></div>` : '') +
-        (h.close ? `<div class="seg-close" style="height:${pC}px"></div>` : '') +
-        (h.linger ? `<div class="seg-linger" style="height:${pL}px"></div>` : '') +
-        `</div></div>`
-      );
-    })
-    .join('');
-
-  document.getElementById('barLabels').innerHTML = hours
-    .map(
-      (h) =>
-        `<div><div>${h.hour}</div><div class="bar-min">${h.closest_cm ? `${h.closest_cm}cm` : ''}</div></div>`
-    )
-    .join('');
+  const ctx = document.getElementById('hourlyChart');
+  hourlyChart = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        { label: 'Lingered', data: lingerData, backgroundColor: '#f59e0b', borderRadius: 2 },
+        { label: 'Close Pass', data: closeData, backgroundColor: '#38bdf8', borderRadius: 2 },
+        { label: 'Passer-by', data: passData, backgroundColor: '#a78bfa', borderRadius: 2 },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      scales: {
+        x: {
+          stacked: true,
+          grid: { color: 'rgba(148,163,184,0.08)' },
+          ticks: { color: '#94a3b8', maxRotation: 0, autoSkip: true, maxTicksLimit: 12 },
+        },
+        y: {
+          stacked: true,
+          beginAtZero: true,
+          grid: { color: 'rgba(148,163,184,0.12)' },
+          ticks: { color: '#94a3b8', precision: 0 },
+        },
+      },
+      plugins: {
+        legend: { labels: { color: '#cbd5e1', boxWidth: 12 } },
+        tooltip: {
+          callbacks: {
+            afterBody: (items) => {
+              const h = latestHours[items[0]?.dataIndex];
+              if (!h || h.visits === 0) return [];
+              const extra = [`Active time: ${fmtDur(h.occupied_s)}`];
+              if (h.closest_cm) extra.push(`Closest: ${h.closest_cm} cm`);
+              return extra;
+            },
+          },
+        },
+      },
+    },
+  });
 }
 
 function renderTables(visits, recentRaw, tz) {
@@ -119,12 +158,12 @@ function renderTables(visits, recentRaw, tz) {
             `<td>${fmtDate(v.start_at, tz)}</td>` +
             `<td>${badgeHtml(v.kind, v.ongoing)}</td>` +
             `<td>${fmtDur(v.duration_s)}</td>` +
-            `<td><b>${v.min_cm ? `${v.min_cm} cm` : '—'}</b></td>` +
-            `<td class="path">${v.path.length ? v.path.join(' &rarr; ') : '—'}</td>` +
+            `<td><strong>${v.min_cm ? `${v.min_cm} cm` : '—'}</strong></td>` +
+            `<td class="path-cell text-secondary">${v.path.length ? v.path.join(' &rarr; ') : '—'}</td>` +
             `</tr>`
         )
         .join('')
-    : '<tr><td colspan="6">No visits recorded in this time window.</td></tr>';
+    : '<tr><td colspan="6" class="text-secondary">No visits recorded in this time window.</td></tr>';
 
   document.getElementById('rawBody').innerHTML = recentRaw.length
     ? recentRaw
@@ -133,18 +172,18 @@ function renderTables(visits, recentRaw, tz) {
             `<tr>` +
             `<td>${r.id}</td>` +
             `<td>${fmtDate(r.received_at, tz)}</td>` +
-            `<td class="${r.presence ? 'state-on' : 'state-off'}">${r.presence ? 'ON' : 'OFF'}</td>` +
+            `<td class="${r.presence ? 'text-success fw-semibold' : 'text-secondary'}">${r.presence ? 'ON' : 'OFF'}</td>` +
             `<td>${r.distance_cm} cm</td>` +
             `<td>${r.mode}</td>` +
-            `<td class="ip-cell">${r.source_ip || '—'}</td>` +
+            `<td class="text-secondary">${r.source_ip || '—'}</td>` +
             `</tr>`
         )
         .join('')
-    : '<tr><td colspan="6">Waiting for ESP32 POSTs to /api/radar...</td></tr>';
+    : '<tr><td colspan="6" class="text-secondary">Waiting for ESP32 POSTs to /api/radar...</td></tr>';
 }
 
 async function loadPatterns() {
-  if (dlg.open) return; // pause live updates while the confirmation dialog is open
+  if (isModalOpen) return;
 
   const win = winSel.value;
   const closeCm = Number(closeInput.value) || 110;
@@ -163,9 +202,12 @@ async function loadPatterns() {
   document.getElementById('delCount').textContent = totalRows;
 
   document.getElementById('metaLine').innerHTML =
-    `Raw rows: <b>${totalRows}</b> &bull; First: <b>${fmtDate(d.summary?.first_at, tz)}</b> &bull; ` +
-    `Last: <b>${fmtDate(d.summary?.last_at, tz)}</b> &bull; TZ: <code>${tz}</code> &bull; ` +
-    `<a href="/api/patterns?${qs}">Patterns JSON</a> &bull; <a href="/api/events?limit=500">Raw JSON</a>`;
+    `Raw rows: <strong class="text-body">${totalRows}</strong> &bull; ` +
+    `First: <strong class="text-body">${fmtDate(d.summary?.first_at, tz)}</strong> &bull; ` +
+    `Last: <strong class="text-body">${fmtDate(d.summary?.last_at, tz)}</strong> &bull; ` +
+    `TZ: <code>${tz}</code> &bull; ` +
+    `<a href="/api/patterns?${qs}">Patterns JSON</a> &bull; ` +
+    `<a href="/api/events?limit=500">Raw JSON</a>`;
 
   renderCards(d.insights, tz, closeCm);
   renderChart(d.hours);
@@ -178,9 +220,7 @@ setInterval(() => {
   if (liveChk.checked) loadPatterns();
 }, 5000);
 
-// Clear Database confirmation modal
-clearBtn.addEventListener('click', () => dlg.showModal());
-document.getElementById('cancelClearBtn').addEventListener('click', () => dlg.close());
+// Clear Database confirmation action
 document.getElementById('confirmClearBtn').addEventListener('click', async (e) => {
   const btn = e.currentTarget;
   btn.disabled = true;
@@ -192,7 +232,7 @@ document.getElementById('confirmClearBtn').addEventListener('click', async (e) =
       body: JSON.stringify({ confirm: 'CLEAR' }),
     });
     if (!res.ok) throw new Error(`Delete failed: ${res.status}`);
-    dlg.close();
+    confirmModal.hide();
     await loadPatterns();
   } catch (err) {
     alert(err.message);
