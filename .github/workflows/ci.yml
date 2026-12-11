@@ -7,40 +7,51 @@ on:
 
 jobs:
   server:
-    name: Docker Collector Build
+    name: Node.js & Docker Check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Validate Docker Compose config
+      - name: Validate Docker Compose YAML
         run: docker compose -f server/docker-compose.yml config --quiet
 
-      - name: Build collector image & check syntax
+      - name: Build Docker image & check JS syntax
         run: |
           docker build -t ld2420-collector:ci ./server
           docker run --rm ld2420-collector:ci node --check /app/index.js
 
+      - name: Smoke-test /healthz and POST /api/radar
+        run: |
+          docker run -d --name collector-test -p 18080:8080 ld2420-collector:ci
+          sleep 2
+          curl -fsS http://127.0.0.1:18080/healthz
+          curl -fsS -X POST http://127.0.0.1:18080/api/radar \
+            -H "Content-Type: application/json" \
+            -d '{"timestamp":1700000000,"presence":true,"distance_cm":140,"mode":"ASCII"}'
+          docker rm -f collector-test
+
   firmware:
-    name: ESP32 Firmware Compile
+    name: ESP32 C++ Compile Check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
+      # PlatformIO CLI is distributed as a Python package; it downloads the ESP32 C++ compiler
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
 
-      - name: Cache PlatformIO packages
+      - name: Cache PlatformIO C++ toolchains
         uses: actions/cache@v4
         with:
           path: ~/.platformio
           key: ${{ runner.os }}-pio-${{ hashFiles('platformio.ini') }}
+          restore-keys: ${{ runner.os }}-pio-
 
-      - name: Install PlatformIO
+      - name: Install PlatformIO CLI
         run: pip install platformio
 
-      - name: Create CI secrets.h stub
+      - name: Generate dummy secrets.h for compile test
         run: |
           cp include/secrets.h.example include/secrets.h
           cat << 'EOF' >> include/secrets.h
@@ -49,5 +60,5 @@ jobs:
           #define TELEGRAM_CHAT_ID "0"
           EOF
 
-      - name: Compile ESP32-CAM firmware
+      - name: Compile C++ firmware (syntax + partition size check)
         run: pio run
