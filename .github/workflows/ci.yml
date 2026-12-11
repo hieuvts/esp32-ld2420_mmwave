@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  server:
+    name: Docker Collector Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Docker Compose config
+        run: docker compose -f server/docker-compose.yml config --quiet
+
+      - name: Build collector image & check syntax
+        run: |
+          docker build -t ld2420-collector:ci ./server
+          docker run --rm ld2420-collector:ci node --check /app/index.js
+
+  firmware:
+    name: ESP32 Firmware Compile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Cache PlatformIO packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: ${{ runner.os }}-pio-${{ hashFiles('platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: pip install platformio
+
+      - name: Create CI secrets.h stub
+        run: |
+          cp include/secrets.h.example include/secrets.h
+          cat << 'EOF' >> include/secrets.h
+          #define REPORT_TO_URL "http://192.168.1.10:8080/api/radar"
+          #define TELEGRAM_BOT_TOKEN "000000:CI_DUMMY_TOKEN"
+          #define TELEGRAM_CHAT_ID "0"
+          EOF
+
+      - name: Compile ESP32-CAM firmware
+        run: pio run

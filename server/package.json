@@ -1,0 +1,16 @@
+{
+  "name": "ld2420-radar-collector",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Minimal Express + SQLite collector for ESP32 LD2420 radar events",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}

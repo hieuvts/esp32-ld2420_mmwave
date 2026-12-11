@@ -1,0 +1,25 @@
+# PlatformIO build artifacts
+.pio/
+**/.pio/
+build/
+
+# Secrets (never commit real Wi-Fi credentials or env files)
+include/secrets.h
+**/secrets.h
+.env
+.env.*
+**/.env
+**/.env.*
+!server/.env.example
+
+# Editor & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Node collector server local artifacts
+server/node_modules/
+server/data/
+*.db
+*.db-*

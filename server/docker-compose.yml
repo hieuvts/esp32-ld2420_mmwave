@@ -1,0 +1,32 @@
+services:
+  radar-collector:
+    build: .
+    container_name: ld2420-collector
+    restart: unless-stopped
+    cpus: 1.0
+    mem_limit: 500m
+    pids_limit: 100
+    ports:
+      - "${HOST_PORT:-8080}:8080"
+    environment:
+      - TZ=${TZ:-Asia/Ho_Chi_Minh}
+      - PORT=8080
+      - DB_PATH=/app/data/radar.db
+      - NODE_OPTIONS=--max-old-space-size=384
+    volumes:
+      - radar_data:/app/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  radar_data:
+    name: ld2420_radar_data
