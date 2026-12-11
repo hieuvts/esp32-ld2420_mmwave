@@ -1,5 +1,8 @@
 FROM node:22-alpine
 
+# Install tzdata so SQLite and system localtime respect TZ (e.g. Asia/Ho_Chi_Minh)
+RUN apk add --no-cache tzdata
+
 WORKDIR /app
 
 COPY package.json ./
