@@ -15,19 +15,22 @@ jobs:
       - name: Validate Docker Compose YAML
         run: docker compose -f server/docker-compose.yml config --quiet
 
-      - name: Build Docker image & check JS syntax
+      - name: Build Docker image & run unit tests
         run: |
           docker build -t ld2420-collector:ci ./server
           docker run --rm ld2420-collector:ci node --check /app/index.js
+          docker run --rm -v "${{ github.workspace }}/server/test:/app/test:ro" ld2420-collector:ci node --test /app/test/*.test.js
 
-      - name: Smoke-test /healthz and POST /api/radar
+      - name: Smoke-test /healthz, POST /api/radar, /api/patterns, and static UI
         run: |
           docker run -d --name collector-test -p 18080:8080 ld2420-collector:ci
           sleep 2
           curl -fsS http://127.0.0.1:18080/healthz
+          curl -fsS http://127.0.0.1:18080/ | grep -q "LD2420 Door Guard"
           curl -fsS -X POST http://127.0.0.1:18080/api/radar \
             -H "Content-Type: application/json" \
             -d '{"timestamp":1700000000,"presence":true,"distance_cm":140,"mode":"ASCII"}'
+          curl -fsS http://127.0.0.1:18080/api/patterns | grep -q '"total_visits":1'
           docker rm -f collector-test
 
   firmware:

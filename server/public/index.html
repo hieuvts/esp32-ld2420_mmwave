@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>LD2420 Door Guard — Pattern Report</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div class="topbar">
+    <h1>LD2420 Door Guard &mdash; Pattern Report</h1>
+    <button id="clearBtn" class="btn btn-danger" disabled>Clear Database</button>
+  </div>
+  <div class="meta" id="metaLine">Loading radar history...</div>
+
+  <div class="controls">
+    <label>Window:
+      <select id="winSel">
+        <option value="24h">Last 24h</option>
+        <option value="7d" selected>Last 7 days</option>
+        <option value="30d">Last 30 days</option>
+        <option value="all">All time</option>
+      </select>
+    </label>
+    <label title="Visits coming this close (or closer) count as Close Pass instead of a far Passer-by">
+      Close door &le; <input id="closeInput" type="number" min="20" max="500" step="5" value="110"> cm
+    </label>
+    <label title="Visits lasting at least this many seconds (including LD2420's ~5s hold delay) count as Lingered">
+      Linger &ge; <input id="lingerInput" type="number" min="4" max="300" step="1" value="15"> s
+    </label>
+    <label class="live-toggle">
+      <input id="liveChk" type="checkbox" checked> Live refresh (5s)
+    </label>
+  </div>
+
+  <div class="cards" id="cardsGrid"></div>
+
+  <h3>24-Hour Activity Pattern</h3>
+  <div class="chart-box">
+    <div class="legend">
+      <span><i class="dot dot-linger"></i><b>Lingered</b> (stayed &ge; threshold)</span>
+      <span><i class="dot dot-close"></i><b>Close Pass</b> (brief, stepped close to door)</span>
+      <span><i class="dot dot-pass"></i><b>Passer-by</b> (brief walk-by farther out)</span>
+    </div>
+    <div class="bars" id="barsGrid"></div>
+    <div class="bar-labels" id="barLabels"></div>
+  </div>
+
+  <h3>Recent Visits (Stitched Sessions)</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>Visit</th>
+        <th>Start Time</th>
+        <th>Pattern</th>
+        <th>Duration</th>
+        <th>Closest</th>
+        <th>Distance Path (cm)</th>
+      </tr>
+    </thead>
+    <tbody id="visitsBody"></tbody>
+  </table>
+
+  <details>
+    <summary>Latest 30 Raw Sensor Rows (SQLite)</summary>
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Time</th>
+          <th>State</th>
+          <th>Distance</th>
+          <th>Mode</th>
+          <th>Source IP</th>
+        </tr>
+      </thead>
+      <tbody id="rawBody"></tbody>
+    </table>
+  </details>
+
+  <dialog id="confirmDialog">
+    <div class="warn-title">&#9888; Clear Entire Radar Database?</div>
+    <div class="warn-body">
+      This will <b>permanently delete all <span id="delCount">0</span> recorded event(s)</b> from SQLite and reset the event counter back to <code>#1</code>.<br><br>
+      This action cannot be undone.
+    </div>
+    <div class="dialog-actions">
+      <button id="cancelClearBtn" class="btn btn-cancel" type="button">Cancel</button>
+      <button id="confirmClearBtn" class="btn btn-danger" type="button">Yes, Delete All Data</button>
+    </div>
+  </dialog>
+
+  <script src="/js/app.js"></script>
+</body>
+</html>

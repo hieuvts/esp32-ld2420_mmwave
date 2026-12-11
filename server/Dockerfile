@@ -9,6 +9,8 @@ COPY package.json ./
 RUN npm install --omit=dev && npm cache clean --force
 
 COPY index.js ./
+COPY src ./src
+COPY public ./public
 
 # Pre-create data folder owned by non-root `node` user (copied into named Docker volume on first mount)
 RUN mkdir -p /app/data && chown -R node:node /app

@@ -1,0 +1,96 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { analyzePatterns, summarizePath } = require('../src/services/patterns');
+const { openDb } = require('../src/db');
+
+// Helper: build an epoch ms timestamp in Asia/Ho_Chi_Minh (+07:00)
+const vnMs = (hh, mm, ss) => Date.parse(`2026-12-11T${hh}:${mm}:${ss}+07:00`);
+
+test('summarizePath deduplicates clear-hold tail and caps long paths', () => {
+  assert.deepEqual(summarizePath([343, 343, 343]), [343]);
+  assert.deepEqual(summarizePath([207, 142, 107, 74, 161, 131, 131]), [207, 142, 107, 74, 161, 131]);
+  // Long trajectory preserves entry, closest minimum, and exit
+  const longPath = summarizePath([250, 210, 170, 130, 90, 55, 80, 120, 160, 200]);
+  assert.equal(longPath[0], 250);
+  assert.ok(longPath.includes(55));
+  assert.equal(longPath[longPath.length - 1], 200);
+});
+
+test('analyzePatterns classifies passerby, close pass, and linger in local timezone', () => {
+  const rows = [
+    // Visit 1 (15:00): Passer-by — 7s duration, stayed 180-245 cm out
+    { id: 1, received_at: vnMs('15', '00', '00'), presence: 1, distance_cm: 0 },
+    { id: 2, received_at: vnMs('15', '00', '01'), presence: 1, distance_cm: 245 },
+    { id: 3, received_at: vnMs('15', '00', '03'), presence: 1, distance_cm: 180 },
+    { id: 4, received_at: vnMs('15', '00', '07'), presence: 0, distance_cm: 0 },
+
+    // Visit 2 (16:10): Close Pass — 10s duration, stepped to 65 cm
+    { id: 5, received_at: vnMs('16', '10', '00'), presence: 1, distance_cm: 0 },
+    { id: 6, received_at: vnMs('16', '10', '02'), presence: 1, distance_cm: 150 },
+    { id: 7, received_at: vnMs('16', '10', '04'), presence: 1, distance_cm: 65 },
+    { id: 8, received_at: vnMs('16', '10', '10'), presence: 0, distance_cm: 0 },
+
+    // Visit 3 (16:20): Lingered — 22s duration, stepped to 50 cm
+    { id: 9, received_at: vnMs('16', '20', '00'), presence: 1, distance_cm: 0 },
+    { id: 10, received_at: vnMs('16', '20', '03'), presence: 1, distance_cm: 50 },
+    { id: 11, received_at: vnMs('16', '20', '22'), presence: 0, distance_cm: 0 },
+  ];
+
+  const report = analyzePatterns(rows, { tz: 'Asia/Ho_Chi_Minh', closeCm: 110, lingerSec: 15 });
+
+  assert.equal(report.insights.total_visits, 3);
+  assert.equal(report.insights.passerby_count, 1);
+  assert.equal(report.insights.close_count, 1);
+  assert.equal(report.insights.linger_count, 1);
+  assert.equal(report.insights.busiest_hour.hour, '16');
+  assert.equal(report.insights.passerby_hour.hour, '15');
+  assert.equal(report.insights.closest_visit.min_cm, 50);
+  assert.equal(report.insights.longest_visit.duration_s, 22);
+});
+
+test('analyzePatterns splits unclosed visits when gap exceeds 45s', () => {
+  const rows = [
+    { id: 1, received_at: vnMs('17', '00', '00'), presence: 1, distance_cm: 200 },
+    { id: 2, received_at: vnMs('17', '00', '04'), presence: 1, distance_cm: 190 },
+    // Missing OFF (e.g. ESP32 reboot), next ON arrives 2 minutes later
+    { id: 3, received_at: vnMs('17', '02', '00'), presence: 1, distance_cm: 95 },
+    { id: 4, received_at: vnMs('17', '02', '06'), presence: 0, distance_cm: 0 },
+  ];
+
+  const report = analyzePatterns(rows, { tz: 'Asia/Ho_Chi_Minh', closeCm: 110, lingerSec: 15 });
+  assert.equal(report.insights.total_visits, 2);
+});
+
+test('db repository inserts, queries, and resets ID sequence on clearAll', () => {
+  const repo = openDb(':memory:');
+  try {
+    const id1 = repo.insertEvent({
+      receivedAt: 1700000000000,
+      espTs: 1700000000,
+      presence: 1,
+      distanceCm: 120,
+      mode: 'ASCII',
+      sourceIp: '192.168.1.25',
+    });
+    assert.equal(id1, 1);
+    assert.equal(repo.getSummary().total, 1);
+    assert.equal(repo.listRecent(10).length, 1);
+
+    const deleted = repo.clearAll();
+    assert.equal(deleted, 1);
+    assert.equal(repo.getSummary().total, 0);
+
+    // ID should restart at 1 after clearAll
+    const idAfterClear = repo.insertEvent({
+      receivedAt: 1700000005000,
+      espTs: 1700000005,
+      presence: 0,
+      distanceCm: 0,
+      mode: 'ASCII',
+      sourceIp: '192.168.1.25',
+    });
+    assert.equal(idAfterClear, 1);
+  } finally {
+    repo.close();
+  }
+});
