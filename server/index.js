@@ -63,6 +63,8 @@ const deleteAllEvents = db.prepare(`DELETE FROM radar_events`);
 const resetEventSeq = db.prepare(`DELETE FROM sqlite_sequence WHERE name = 'radar_events'`);
 
 const app = express();
+// Trust local/LAN reverse proxies (like Traefik) so req.ip reads X-Forwarded-For (the real ESP32 IP)
+app.set('trust proxy', 'loopback, linklocal, uniquelocal');
 app.use(express.json({ limit: '16kb' }));
 
 // Lightweight healthcheck endpoint for Docker / Arcane container health status
@@ -82,7 +84,8 @@ app.post('/api/radar', (req, res) => {
   const presence = body.presence ? 1 : 0;
   const distanceCm = Number.isFinite(Number(body.distance_cm)) ? Math.trunc(Number(body.distance_cm)) : 0;
   const mode = typeof body.mode === 'string' ? body.mode.slice(0, 16) : 'unknown';
-  const sourceIp = req.ip || req.socket?.remoteAddress || '';
+  const rawIp = req.ip || req.socket?.remoteAddress || '';
+  const sourceIp = rawIp.replace(/^::ffff:/, '');
 
   const result = insertEvent.run(now, espTs, presence, distanceCm, mode, sourceIp);
 
@@ -145,10 +148,11 @@ app.get('/', (_req, res) => {
             <td style="color:${r.presence ? '#4ade80' : '#94a3b8'}">${r.presence ? 'ON' : 'OFF'}</td>
             <td>${r.distance_cm} cm</td>
             <td>${r.mode}</td>
+            <td style="color:#94a3b8">${r.source_ip || '—'}</td>
           </tr>`
         )
         .join('')
-    : '<tr><td colspan="5">Waiting for ESP32 POSTs to /api/radar...</td></tr>';
+    : '<tr><td colspan="6">Waiting for ESP32 POSTs to /api/radar...</td></tr>';
 
   res.type('html').send(`<!doctype html>
 <html>
@@ -211,7 +215,7 @@ app.get('/', (_req, res) => {
 
   <h3>Latest 30 Events</h3>
   <table>
-    <thead><tr><th>#</th><th>Time</th><th>State</th><th>Distance</th><th>Mode</th></tr></thead>
+    <thead><tr><th>#</th><th>Time</th><th>State</th><th>Distance</th><th>Mode</th><th>Source IP</th></tr></thead>
     <tbody>${recentRows}</tbody>
   </table>
 
