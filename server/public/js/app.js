@@ -214,10 +214,66 @@ async function loadPatterns() {
   renderTables(d.visits, d.recent_raw, tz);
 }
 
+function fmtUptime(sec) {
+  if (!sec || sec < 60) return `${sec || 0}s`;
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h ${m}m`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+
+async function loadDeviceHealth() {
+  if (isModalOpen) return;
+  try {
+    const res = await fetch('/api/device-health');
+    if (!res.ok) return;
+    const data = await res.json();
+    const box = document.getElementById('deviceHealthBox');
+    if (!data.devices || data.devices.length === 0) {
+      box.className = 'd-none mb-3';
+      box.innerHTML = '';
+      return;
+    }
+
+    box.className = 'd-flex flex-column gap-2 mb-3';
+    box.innerHTML = data.devices
+      .map((dev) => {
+        const badge = dev.online
+          ? '<span class="badge text-bg-success">ONLINE</span>'
+          : '<span class="badge text-bg-danger">OFFLINE</span>';
+        const tempPart =
+          dev.chip_temp_c !== null && typeof dev.chip_temp_c === 'number'
+            ? `<span>Temp: <strong class="text-body">${dev.chip_temp_c}&deg;C</strong></span>`
+            : '';
+        return (
+          `<div class="card border-secondary-subtle"><div class="card-body py-2 px-3 d-flex flex-wrap align-items-center gap-3 small text-secondary">` +
+          `<div class="d-flex align-items-center gap-2">${badge}<strong class="text-body">${dev.device_id}</strong></div>` +
+          `<span>CPU: <strong class="text-body">${dev.cpu0_pct}% / ${dev.cpu1_pct}%</strong></span>` +
+          `<span>Heap: <strong class="text-body">${dev.free_heap_kb} KB</strong> (min ${dev.min_heap_kb} KB)</span>` +
+          `<span>Wi-Fi: <strong class="text-body">${dev.rssi_dbm} dBm</strong></span>` +
+          `<span>Uptime: <strong class="text-body">${fmtUptime(dev.uptime_s)}</strong></span>` +
+          tempPart +
+          `<span>Reset: <code>${dev.reset_reason || '—'}</code></span>` +
+          `<span class="ms-auto">seen ${dev.age_s}s ago</span>` +
+          `</div></div>`
+        );
+      })
+      .join('');
+  } catch {
+    // Keep radar pattern UI completely unaffected if telemetry fetch fails
+  }
+}
+
 [winSel, closeInput, lingerInput].forEach((el) => el.addEventListener('change', loadPatterns));
 loadPatterns();
+loadDeviceHealth();
 setInterval(() => {
-  if (liveChk.checked) loadPatterns();
+  if (liveChk.checked) {
+    loadPatterns();
+    loadDeviceHealth();
+  }
 }, 5000);
 
 // Clear Database confirmation action

@@ -5,6 +5,7 @@
 #include "ld2420_sensor.h"
 #include "web_dashboard.h"
 #include "http_service.h"
+#include "device_health.h"
 
 void setup() {
   ConsoleLogger::init(115200);
@@ -15,6 +16,7 @@ void setup() {
 
   NetworkManager::init();
   HttpService::init();
+  DeviceHealth::initFromSecrets();
   WebDashboard::init();
 
   StatusLed::blink(2);

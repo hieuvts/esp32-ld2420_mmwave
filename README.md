@@ -37,8 +37,10 @@ cp include/secrets.h.example include/secrets.h
 #define WIFI_SSID "your-wifi-ssid"
 #define WIFI_PASS "your-wifi-password"
 
-// Optional: external event collector URL & Telegram alerts
+// Optional: external event collector URL, device telemetry override & Telegram alerts
 // #define REPORT_TO_URL      "http://192.168.1.10:8080/api/radar"
+// #define DEVICE_ID          "esp32cam-ld2420"
+// #define HEALTH_REPORT_URL  "http://192.168.1.10:8080/api/device-health"
 // #define TELEGRAM_BOT_TOKEN "123456:ABC-your-token"
 // #define TELEGRAM_CHAT_ID   "123456789"
 ```

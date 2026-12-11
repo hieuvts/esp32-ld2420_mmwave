@@ -94,3 +94,50 @@ test('db repository inserts, queries, and resets ID sequence on clearAll', () =>
     repo.close();
   }
 });
+
+test('device_health stores latest per device, prunes >7d rows, and survives clearAll', () => {
+  const repo = openDb(':memory:');
+  try {
+    const now = 1797000000000;
+    const eightDaysAgo = now - 8 * 24 * 3600 * 1000;
+
+    repo.insertDeviceHealth({
+      receivedAt: eightDaysAgo,
+      deviceId: 'old-board',
+      uptimeS: 100,
+      freeHeapKb: 180,
+      minHeapKb: 160,
+      freePsramKb: 0,
+      rssiDbm: -65,
+      cpu0Pct: 5,
+      cpu1Pct: 2,
+      chipTempC: 49.5,
+      resetReason: 'POWERON',
+      sourceIp: '192.168.1.30',
+    });
+
+    repo.insertDeviceHealth({
+      receivedAt: now,
+      deviceId: 'esp32cam-ld2420',
+      uptimeS: 3600,
+      freeHeapKb: 192,
+      minHeapKb: 170,
+      freePsramKb: 4092,
+      rssiDbm: -58,
+      cpu0Pct: 8,
+      cpu1Pct: 3,
+      chipTempC: 53.3,
+      resetReason: 'POWERON',
+      sourceIp: '192.168.1.25',
+    });
+
+    // Clearing radar_events should not touch device_health, and >7d old-board row should be pruned
+    repo.clearAll();
+    const latest = repo.listLatestDeviceHealth();
+    assert.equal(latest.length, 1);
+    assert.equal(latest[0].device_id, 'esp32cam-ld2420');
+    assert.equal(latest[0].cpu0_pct, 8);
+  } finally {
+    repo.close();
+  }
+});

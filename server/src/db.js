@@ -27,6 +27,25 @@ function openDb(dbPath) {
 
     CREATE INDEX IF NOT EXISTS idx_radar_events_received_at
       ON radar_events(received_at);
+
+    CREATE TABLE IF NOT EXISTS device_health (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      received_at   INTEGER NOT NULL,
+      device_id     TEXT    NOT NULL,
+      uptime_s      INTEGER NOT NULL,
+      free_heap_kb  INTEGER NOT NULL,
+      min_heap_kb   INTEGER NOT NULL,
+      free_psram_kb INTEGER NOT NULL,
+      rssi_dbm      INTEGER NOT NULL,
+      cpu0_pct      INTEGER NOT NULL,
+      cpu1_pct      INTEGER NOT NULL,
+      chip_temp_c   REAL,
+      reset_reason  TEXT,
+      source_ip     TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_device_health_dev_time
+      ON device_health(device_id, received_at);
   `);
 
   const stmt = {
@@ -52,6 +71,19 @@ function openDb(dbPath) {
     `),
     deleteAll: db.prepare(`DELETE FROM radar_events`),
     resetSeq: db.prepare(`DELETE FROM sqlite_sequence WHERE name = 'radar_events'`),
+    insertHealth: db.prepare(`
+      INSERT INTO device_health (
+        received_at, device_id, uptime_s, free_heap_kb, min_heap_kb, free_psram_kb,
+        rssi_dbm, cpu0_pct, cpu1_pct, chip_temp_c, reset_reason, source_ip
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `),
+    pruneHealth: db.prepare(`DELETE FROM device_health WHERE received_at < ?`),
+    latestHealthByDevice: db.prepare(`
+      SELECT *
+      FROM device_health
+      WHERE id IN (SELECT MAX(id) FROM device_health GROUP BY device_id)
+      ORDER BY device_id ASC
+    `),
   };
 
   return {
@@ -67,6 +99,26 @@ function openDb(dbPath) {
       stmt.resetSeq.run(); // next event starts again at #1
       return Number(r.changes || 0);
     },
+    insertDeviceHealth(h) {
+      const r = stmt.insertHealth.run(
+        h.receivedAt,
+        h.deviceId,
+        h.uptimeS,
+        h.freeHeapKb,
+        h.minHeapKb,
+        h.freePsramKb,
+        h.rssiDbm,
+        h.cpu0Pct,
+        h.cpu1Pct,
+        h.chipTempC,
+        h.resetReason,
+        h.sourceIp
+      );
+      // Keep last 7 days of 60s heartbeats so the DB stays tiny
+      stmt.pruneHealth.run(h.receivedAt - 7 * 24 * 3600 * 1000);
+      return Number(r.lastInsertRowid);
+    },
+    listLatestDeviceHealth: () => stmt.latestHealthByDevice.all(),
     close: () => db.close(),
   };
 }

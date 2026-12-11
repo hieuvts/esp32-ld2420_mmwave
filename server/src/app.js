@@ -5,6 +5,7 @@ const healthRoutes = require('./routes/health');
 const radarRoutes = require('./routes/radar');
 const eventsRoutes = require('./routes/events');
 const patternsRoutes = require('./routes/patterns');
+const deviceHealthRoutes = require('./routes/deviceHealth');
 
 // Builds the Express app. Kept separate from listen() so it can be reused in tests.
 function createApp({ repo, config }) {
@@ -19,6 +20,7 @@ function createApp({ repo, config }) {
   app.use(radarRoutes(deps));
   app.use(eventsRoutes(deps));
   app.use(patternsRoutes(deps));
+  app.use(deviceHealthRoutes(deps));
 
   // Local offline vendor assets from node_modules (no external CDN, no bundler)
   const vendorRoot = path.join(__dirname, '..', 'node_modules');
