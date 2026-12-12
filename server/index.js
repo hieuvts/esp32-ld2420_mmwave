@@ -10,6 +10,10 @@ const server = app.listen(config.PORT, '0.0.0.0', () => {
   console.log(`[Collector] Listening on http://0.0.0.0:${config.PORT} (DB: ${config.DB_PATH}, TZ: ${config.TZ})`);
 });
 
+// Keep idle sockets open longer than Traefik's 60s default upstream pool timeout (prevents 502 races)
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
+
 function shutdown() {
   console.log('\n[Collector] Shutting down...');
   server.close(() => {

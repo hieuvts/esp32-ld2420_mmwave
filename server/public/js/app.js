@@ -266,7 +266,12 @@ async function loadPatterns({ resetZoom = false } = {}) {
   localStorage.setItem('rg_linger', String(lingerSec));
 
   const qs = `window=${encodeURIComponent(win)}&closeCm=${closeCm}&lingerSec=${lingerSec}`;
-  const res = await fetch(`/api/patterns?${qs}`);
+  const res = await fetch(`/api/patterns?${qs}`, { credentials: 'same-origin' });
+  const ct = res.headers.get('content-type') || '';
+  if (res.status === 401 || res.status === 403 || !ct.includes('application/json')) {
+    if (res.redirected) window.location.reload();
+    return;
+  }
   const d = await res.json();
   const tz = d.tz;
 
@@ -300,8 +305,9 @@ function fmtUptime(sec) {
 async function loadDeviceHealth() {
   if (isModalOpen) return;
   try {
-    const res = await fetch('/api/device-health');
-    if (!res.ok) return;
+    const res = await fetch('/api/heartbeat', { credentials: 'same-origin' });
+    const ct = res.headers.get('content-type') || '';
+    if (!res.ok || !ct.includes('application/json')) return;
     const data = await res.json();
     const box = document.getElementById('deviceHealthBox');
     if (!data.devices || data.devices.length === 0) {
@@ -366,7 +372,7 @@ resetZoomBtn.addEventListener('click', () => {
 loadPatterns({ resetZoom: true });
 loadDeviceHealth();
 setInterval(() => {
-  if (liveChk.checked) {
+  if (liveChk.checked && !document.hidden) {
     loadPatterns({ resetZoom: false });
     loadDeviceHealth();
   }

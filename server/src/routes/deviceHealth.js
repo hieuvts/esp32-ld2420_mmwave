@@ -3,11 +3,13 @@ const express = require('express');
 const toInt = (v) => (Number.isFinite(Number(v)) ? Math.trunc(Number(v)) : 0);
 const ONLINE_THRESHOLD_MS = 150000; // 2.5 minutes (allows 2 missed 60s heartbeats before marking offline)
 
-// POST & GET /api/device-health — reusable ESP32 telemetry endpoint (keyed by device_id)
+// POST & GET /api/heartbeat (aliased to /api/device-health for backwards compatibility)
+const HEARTBEAT_PATHS = ['/api/heartbeat', '/api/device-health'];
+
 module.exports = function deviceHealthRoutes({ repo }) {
   const router = express.Router();
 
-  router.post('/api/device-health', (req, res) => {
+  router.post(HEARTBEAT_PATHS, (req, res) => {
     const b = req.body || {};
     const receivedAt = Date.now();
     const deviceId =
@@ -33,7 +35,7 @@ module.exports = function deviceHealthRoutes({ repo }) {
     res.json({ ok: true, id });
   });
 
-  router.get('/api/device-health', (req, res) => {
+  router.get(HEARTBEAT_PATHS, (req, res) => {
     const now = Date.now();
     const devices = repo.listLatestDeviceHealth().map((d) => ({
       ...d,

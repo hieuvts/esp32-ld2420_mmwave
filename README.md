@@ -40,7 +40,7 @@ cp include/secrets.h.example include/secrets.h
 // Optional: external event collector URL, device telemetry override & Telegram alerts
 // #define REPORT_TO_URL      "http://192.168.1.10:8080/api/radar"
 // #define DEVICE_ID          "esp32cam-ld2420"
-// #define HEALTH_REPORT_URL  "http://192.168.1.10:8080/api/device-health"
+// #define HEALTH_REPORT_URL  "http://192.168.1.10:8080/api/heartbeat"
 // #define TELEGRAM_BOT_TOKEN "123456:ABC-your-token"
 // #define TELEGRAM_CHAT_ID   "123456789"
 ```

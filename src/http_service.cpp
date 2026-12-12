@@ -1,5 +1,6 @@
 #include "http_service.h"
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <deque>
@@ -7,12 +8,47 @@
 
 #ifdef REPORT_TO_URL
 namespace {
-  const uint16_t HTTP_TIMEOUT_MS          = 400;
+  const uint16_t HTTP_TIMEOUT_PLAIN_MS    = 400;
+  const uint16_t HTTP_TIMEOUT_TLS_MS      = 2500;
   const unsigned long OFFLINE_COOLDOWN_MS = 5000;
   const size_t MAX_QUEUE_CAPACITY         = 64;
 
   std::deque<RadarSnapshot> queue;
   unsigned long nextHttpAttempt = 0;
+
+  // Persistent client reused across all samples of an active visit (HTTP Keep-Alive),
+  // then closed once "OFF" flushes so TLS buffers (~51 KB) return to free RAM while idle.
+  WiFiClient plainClient;
+  WiFiClientSecure secureClient;
+  HTTPClient reportHttp;
+  bool sessionOpen = false;
+
+  void closeSession() {
+    if (sessionOpen) {
+      reportHttp.end();
+      sessionOpen = false;
+    }
+  }
+
+  bool ensureSession() {
+    if (sessionOpen) {
+      return true;
+    }
+    bool isHttps = strncmp(REPORT_TO_URL, "https://", 8) == 0;
+    uint16_t timeoutMs = isHttps ? HTTP_TIMEOUT_TLS_MS : HTTP_TIMEOUT_PLAIN_MS;
+
+    reportHttp.setReuse(true);
+    reportHttp.setConnectTimeout(timeoutMs);
+    reportHttp.setTimeout(timeoutMs);
+
+    if (isHttps) {
+      secureClient.setInsecure();
+      sessionOpen = reportHttp.begin(secureClient, REPORT_TO_URL);
+    } else {
+      sessionOpen = reportHttp.begin(plainClient, REPORT_TO_URL);
+    }
+    return sessionOpen;
+  }
 
   bool postEvent(const RadarSnapshot& snap) {
     JsonDocument doc;
@@ -24,19 +60,29 @@ namespace {
     String payload;
     serializeJson(doc, payload);
 
-    HTTPClient http;
-    http.setConnectTimeout(HTTP_TIMEOUT_MS);
-    http.setTimeout(HTTP_TIMEOUT_MS);
-    http.begin(REPORT_TO_URL);
-    http.addHeader("Content-Type", "application/json");
+    if (!ensureSession()) {
+      nextHttpAttempt = millis() + OFFLINE_COOLDOWN_MS;
+      return false;
+    }
 
-    int code = http.POST(payload);
-    http.end();
+    reportHttp.addHeader("Content-Type", "application/json");
+    int code = reportHttp.POST(payload);
+
+    // If a reused Keep-Alive socket was closed upstream, reconnect once transparently
+    if (code < 0) {
+      closeSession();
+      if (ensureSession()) {
+        reportHttp.addHeader("Content-Type", "application/json");
+        code = reportHttp.POST(payload);
+      }
+    }
 
     if (code >= 200 && code < 300) {
       nextHttpAttempt = 0;
       return true;
     }
+
+    closeSession();
     nextHttpAttempt = millis() + OFFLINE_COOLDOWN_MS;
     Serial.printf("[Report] POST failed (%d), backing off 5s...\n", code);
     return false;
@@ -45,7 +91,6 @@ namespace {
 #endif
 
 #if defined(TELEGRAM_BOT_TOKEN) && defined(TELEGRAM_CHAT_ID)
-#include <WiFiClientSecure.h>
 namespace {
   struct TgMsg { char text[96]; };
   QueueHandle_t tgQueue = nullptr;
@@ -88,6 +133,7 @@ void HttpService::init() {
   xQueueSend(tgQueue, &boot, 0);
 #endif
 #ifdef REPORT_TO_URL
+  closeSession();
   queue.clear();
   nextHttpAttempt = 0;
 #endif
@@ -116,11 +162,20 @@ void HttpService::notifyStateChange(const RadarSnapshot& snap) {
 
 void HttpService::processQueue() {
 #ifdef REPORT_TO_URL
-  if (WiFi.status() != WL_CONNECTED || queue.empty() || millis() < nextHttpAttempt) {
+  if (WiFi.status() != WL_CONNECTED) {
+    closeSession();
     return;
   }
+  if (queue.empty() || millis() < nextHttpAttempt) {
+    return;
+  }
+  bool stillPresent = queue.front().presence;
   if (postEvent(queue.front())) {
     queue.pop_front();
+    // Free TCP/TLS socket once the visit ends ("OFF") and queue is empty
+    if (!stillPresent && queue.empty()) {
+      closeSession();
+    }
   }
 #endif
 }

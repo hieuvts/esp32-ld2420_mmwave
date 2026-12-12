@@ -35,9 +35,10 @@ jobs:
             -H "Content-Type: application/json" \
             -d '{"timestamp":1700000000,"presence":true,"distance_cm":140,"mode":"ASCII"}'
           curl -fsS http://127.0.0.1:18080/api/patterns | grep -q '"total_visits":1'
-          curl -fsS -X POST http://127.0.0.1:18080/api/device-health \
+          curl -fsS -X POST http://127.0.0.1:18080/api/heartbeat \
             -H "Content-Type: application/json" \
             -d '{"device_id":"esp32cam-ld2420","uptime_s":60,"free_heap_kb":180,"min_heap_kb":160,"rssi_dbm":-60,"cpu0_pct":7,"cpu1_pct":3,"reset_reason":"POWERON"}'
+          curl -fsS http://127.0.0.1:18080/api/heartbeat | grep -q '"online":true'
           curl -fsS http://127.0.0.1:18080/api/device-health | grep -q '"online":true'
           docker rm -f collector-test
 

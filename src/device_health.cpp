@@ -139,7 +139,7 @@ void DeviceHealth::initFromSecrets() {
   String derived = String(REPORT_TO_URL);
   int idx = derived.indexOf("/api/radar");
   if (idx > 0) {
-    derived = derived.substring(0, idx) + "/api/device-health";
+    derived = derived.substring(0, idx) + "/api/heartbeat";
     DeviceHealth::init(devId, derived.c_str(), 60000);
   }
 #endif
