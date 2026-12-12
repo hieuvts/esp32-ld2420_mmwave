@@ -61,11 +61,11 @@ Browse to **`http://<esp32-ip>/`** (printed on Serial at boot, or check your rou
 
 ## Event Collector Server (`server/`)
 
-A lightweight **Node.js 22 + Express + SQLite** Docker service in `server/` receives radar events from the ESP32 (`POST /api/radar`) and persists them into a named Docker volume (`ld2420_radar_data`) for overnight/long-term pattern analysis.
+A lightweight **Node.js 22 + Express + SQLite** Docker service in `server/` receives radar events (`POST /api/radar`) and 60-second device health heartbeats (`POST /api/heartbeat`) from the ESP32, persisting them into a named Docker volume (`ld2420_radar_data`) with a live Bootstrap 5.3 + Chart.js pattern dashboard.
 
 - **Deploy via Arcane (GitOps on Proxmox):**
   1. Connect your GitHub repository in **Arcane**.
-  2. Set the Compose file path to **`server/docker-compose.yml`** (with directory sync enabled so `Dockerfile`, `package.json`, and `index.js` are synced alongside it).
+  2. Set the Compose file path to **`server/docker-compose.yml`** (with directory sync enabled so `Dockerfile`, `package.json`, `src/`, and `public/` are synced alongside it).
   3. *(Optional)* Set `HOST_PORT` or `TZ` in Arcane's Project `.env` editor (defaults: `8080`, `Asia/Ho_Chi_Minh`).
   4. Click **Deploy** — Arcane builds the image locally and mounts the `ld2420_radar_data` volume.
 - **Deploy manually via CLI:**
@@ -73,3 +73,7 @@ A lightweight **Node.js 22 + Express + SQLite** Docker service in `server/` rece
   cd server
   docker compose up -d --build
   ```
+
+## Notes
+
+> This project (ESP32-CAM firmware, Node.js/SQLite pattern server, and DevOps setup) was developed iteratively with the assistance of AI.
