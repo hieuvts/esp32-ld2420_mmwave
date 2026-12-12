@@ -11,6 +11,7 @@
   "dependencies": {
     "bootstrap": "^5.3.3",
     "chart.js": "^4.4.8",
+    "chartjs-plugin-zoom": "^3.0.2",
     "express": "^4.21.2"
   },
   "engines": {

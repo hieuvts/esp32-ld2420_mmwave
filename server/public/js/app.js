@@ -3,6 +3,11 @@ const closeInput = document.getElementById('closeInput');
 const lingerInput = document.getElementById('lingerInput');
 const liveChk = document.getElementById('liveChk');
 const clearBtn = document.getElementById('clearBtn');
+const resetZoomBtn = document.getElementById('resetZoomBtn');
+const modeTimelineBtn = document.getElementById('modeTimelineBtn');
+const modeHourlyBtn = document.getElementById('modeHourlyBtn');
+const chartTitleEl = document.getElementById('chartTitle');
+const bucketBadgeEl = document.getElementById('bucketBadge');
 const modalEl = document.getElementById('confirmModal');
 const confirmModal = bootstrap.Modal.getOrCreateInstance(modalEl);
 
@@ -10,8 +15,13 @@ let isModalOpen = false;
 modalEl.addEventListener('show.bs.modal', () => { isModalOpen = true; });
 modalEl.addEventListener('hidden.bs.modal', () => { isModalOpen = false; });
 
-// Restore saved thresholds from browser localStorage
-if (localStorage.getItem('rg_win')) winSel.value = localStorage.getItem('rg_win');
+let chartMode = localStorage.getItem('rg_chart_mode') === 'hourly' ? 'hourly' : 'timeline';
+
+// Restore saved preferences from browser localStorage
+const savedWin = localStorage.getItem('rg_win');
+if (savedWin && [...winSel.options].some((o) => o.value === savedWin)) {
+  winSel.value = savedWin;
+}
 if (localStorage.getItem('rg_close')) closeInput.value = localStorage.getItem('rg_close');
 if (localStorage.getItem('rg_linger')) lingerInput.value = localStorage.getItem('rg_linger');
 
@@ -46,25 +56,25 @@ function renderCards(ins, tz, closeCm) {
 
   const items = [
     {
-      label: 'Total Visits',
+      label: 'Visits in Range',
       val: ins.total_visits,
       sub: `${ins.linger_count} lingered • ${ins.close_count} close • ${ins.passerby_count} passer-by`,
     },
     {
       label: 'Busiest Hour',
       val: bh ? `${bh.hour}:00 – ${bh.hour}:59` : '—',
-      sub: bh ? `${bh.visits} visits (${fmtDur(bh.occupied_s)} active)` : 'No visits yet',
+      sub: bh ? `${bh.visits} visits (${fmtDur(bh.occupied_s)} active)` : 'No visits in range',
     },
     {
       label: 'Passer-by Peak',
       val: ph ? `${ph.hour}:00 – ${ph.hour}:59` : '—',
-      sub: ph ? `${ph.passerby} walk-bys (> ${closeCm} cm)` : 'No walk-bys yet',
+      sub: ph ? `${ph.passerby} walk-bys (> ${closeCm} cm)` : 'No walk-bys in range',
     },
     {
       label: 'Closest Approach',
       val: cv ? `${cv.min_cm} cm` : '—',
       sub: cv
-        ? `at ${fmtTime(cv.start_at, tz)}${lv ? ` • longest ${fmtDur(lv.duration_s)}` : ''}`
+        ? `at ${fmtDate(cv.start_at, tz).slice(5)}${lv ? ` • max ${fmtDur(lv.duration_s)}` : ''}`
         : 'No distance data',
     },
   ];
@@ -82,23 +92,61 @@ function renderCards(ins, tz, closeCm) {
     .join('');
 }
 
-// Persistent Chart.js instance (updated in-place without jarring re-animation on 5s poll)
 let hourlyChart = null;
-let latestHours = [];
+let activeBuckets = [];
+let lastReportData = null;
 
-function renderChart(hours) {
-  latestHours = hours;
-  const labels = hours.map((h) => `${h.hour}:00`);
-  const lingerData = hours.map((h) => h.linger);
-  const closeData = hours.map((h) => h.close);
-  const passData = hours.map((h) => h.passerby);
+function syncZoomButton() {
+  if (!hourlyChart || typeof hourlyChart.isZoomedOrPanned !== 'function') return;
+  resetZoomBtn.classList.toggle('d-none', !hourlyChart.isZoomedOrPanned());
+}
+
+function syncModeButtons() {
+  modeTimelineBtn.classList.toggle('active', chartMode === 'timeline');
+  modeHourlyBtn.classList.toggle('active', chartMode === 'hourly');
+}
+
+function renderChart(reportData, { resetZoom = false } = {}) {
+  lastReportData = reportData;
+  syncModeButtons();
+
+  let labels = [];
+  if (chartMode === 'timeline' && reportData.timeline) {
+    activeBuckets = reportData.timeline.buckets;
+    labels = activeBuckets.map((b) => b.label);
+    chartTitleEl.textContent = 'Activity Timeline (Chronological)';
+    bucketBadgeEl.textContent = `${reportData.timeline.step_label} bars`;
+    bucketBadgeEl.classList.remove('d-none');
+  } else {
+    activeBuckets = reportData.hours.map((h) => ({
+      ...h,
+      label: `${h.hour}:00`,
+      full_label: `Hour ${h.hour}:00 – ${h.hour}:59 (all days in range)`,
+    }));
+    labels = activeBuckets.map((b) => b.label);
+    chartTitleEl.textContent = '24-Hour Habit Profile (00:00 – 23:00)';
+    bucketBadgeEl.classList.add('d-none');
+  }
+
+  const lingerData = activeBuckets.map((b) => b.linger);
+  const closeData = activeBuckets.map((b) => b.close);
+  const passData = activeBuckets.map((b) => b.passerby);
 
   if (hourlyChart) {
+    // Don't yank the user's zoomed viewport during background 5s live refreshes
+    if (!resetZoom && typeof hourlyChart.isZoomedOrPanned === 'function' && hourlyChart.isZoomedOrPanned()) {
+      return;
+    }
+    hourlyChart.options.scales.x.ticks.autoSkip = chartMode === 'timeline';
     hourlyChart.data.labels = labels;
     hourlyChart.data.datasets[0].data = lingerData;
     hourlyChart.data.datasets[1].data = closeData;
     hourlyChart.data.datasets[2].data = passData;
+    if (resetZoom && typeof hourlyChart.resetZoom === 'function') {
+      hourlyChart.resetZoom('none');
+    }
     hourlyChart.update('none');
+    syncZoomButton();
     return;
   }
 
@@ -121,7 +169,12 @@ function renderChart(hours) {
         x: {
           stacked: true,
           grid: { color: 'rgba(148,163,184,0.08)' },
-          ticks: { color: '#94a3b8', maxRotation: 0, autoSkip: true, maxTicksLimit: 12 },
+          ticks: {
+            color: '#94a3b8',
+            maxRotation: 40,
+            autoSkip: chartMode === 'timeline',
+            maxTicksLimit: 16,
+          },
         },
         y: {
           stacked: true,
@@ -134,13 +187,33 @@ function renderChart(hours) {
         legend: { labels: { color: '#cbd5e1', boxWidth: 12 } },
         tooltip: {
           callbacks: {
+            title: (items) => {
+              const b = activeBuckets[items[0]?.dataIndex];
+              return b?.full_label || items[0]?.label || '';
+            },
             afterBody: (items) => {
-              const h = latestHours[items[0]?.dataIndex];
-              if (!h || h.visits === 0) return [];
-              const extra = [`Active time: ${fmtDur(h.occupied_s)}`];
-              if (h.closest_cm) extra.push(`Closest: ${h.closest_cm} cm`);
+              const b = activeBuckets[items[0]?.dataIndex];
+              if (!b || b.visits === 0) return [];
+              const extra = [`Active time: ${fmtDur(b.occupied_s)}`];
+              if (b.closest_cm) extra.push(`Closest: ${b.closest_cm} cm`);
               return extra;
             },
+          },
+        },
+        zoom: {
+          limits: {
+            x: { min: 'original', max: 'original', minRange: 3 },
+          },
+          pan: {
+            enabled: true,
+            mode: 'x',
+            onPanComplete: syncZoomButton,
+          },
+          zoom: {
+            wheel: { enabled: true },
+            pinch: { enabled: true },
+            mode: 'x',
+            onZoomComplete: syncZoomButton,
           },
         },
       },
@@ -182,7 +255,7 @@ function renderTables(visits, recentRaw, tz) {
     : '<tr><td colspan="6" class="text-secondary">Waiting for ESP32 POSTs to /api/radar...</td></tr>';
 }
 
-async function loadPatterns() {
+async function loadPatterns({ resetZoom = false } = {}) {
   if (isModalOpen) return;
 
   const win = winSel.value;
@@ -210,7 +283,7 @@ async function loadPatterns() {
     `<a href="/api/events?limit=500">Raw JSON</a>`;
 
   renderCards(d.insights, tz, closeCm);
-  renderChart(d.hours);
+  renderChart(d, { resetZoom });
   renderTables(d.visits, d.recent_raw, tz);
 }
 
@@ -251,7 +324,7 @@ async function loadDeviceHealth() {
           `<div class="card border-secondary-subtle"><div class="card-body py-2 px-3 d-flex flex-wrap align-items-center gap-3 small text-secondary">` +
           `<div class="d-flex align-items-center gap-2">${badge}<strong class="text-body">${dev.device_id}</strong></div>` +
           `<span>CPU: <strong class="text-body">${dev.cpu0_pct}% / ${dev.cpu1_pct}%</strong></span>` +
-          `<span>Heap: <strong class="text-body">${dev.free_heap_kb} KB</strong> (min ${dev.min_heap_kb} KB)</span>` +
+          `<span>Free RAM: <strong class="text-body">${dev.free_heap_kb} KB</strong> (min ${dev.min_heap_kb} KB)</span>` +
           `<span>Wi-Fi: <strong class="text-body">${dev.rssi_dbm} dBm</strong></span>` +
           `<span>Uptime: <strong class="text-body">${fmtUptime(dev.uptime_s)}</strong></span>` +
           tempPart +
@@ -266,12 +339,35 @@ async function loadDeviceHealth() {
   }
 }
 
-[winSel, closeInput, lingerInput].forEach((el) => el.addEventListener('change', loadPatterns));
-loadPatterns();
+[winSel, closeInput, lingerInput].forEach((el) =>
+  el.addEventListener('change', () => loadPatterns({ resetZoom: true }))
+);
+
+modeTimelineBtn.addEventListener('click', () => {
+  chartMode = 'timeline';
+  localStorage.setItem('rg_chart_mode', chartMode);
+  if (lastReportData) renderChart(lastReportData, { resetZoom: true });
+});
+
+modeHourlyBtn.addEventListener('click', () => {
+  chartMode = 'hourly';
+  localStorage.setItem('rg_chart_mode', chartMode);
+  if (lastReportData) renderChart(lastReportData, { resetZoom: true });
+});
+
+resetZoomBtn.addEventListener('click', () => {
+  if (hourlyChart && typeof hourlyChart.resetZoom === 'function') {
+    hourlyChart.resetZoom();
+    syncZoomButton();
+    if (lastReportData) renderChart(lastReportData, { resetZoom: true });
+  }
+});
+
+loadPatterns({ resetZoom: true });
 loadDeviceHealth();
 setInterval(() => {
   if (liveChk.checked) {
-    loadPatterns();
+    loadPatterns({ resetZoom: false });
     loadDeviceHealth();
   }
 }, 5000);
@@ -289,7 +385,7 @@ document.getElementById('confirmClearBtn').addEventListener('click', async (e) =
     });
     if (!res.ok) throw new Error(`Delete failed: ${res.status}`);
     confirmModal.hide();
-    await loadPatterns();
+    await loadPatterns({ resetZoom: true });
   } catch (err) {
     alert(err.message);
   } finally {

@@ -30,6 +30,7 @@ jobs:
           curl -fsS -o /dev/null http://127.0.0.1:18080/vendor/bootstrap/css/bootstrap.min.css
           curl -fsS -o /dev/null http://127.0.0.1:18080/vendor/bootstrap/js/bootstrap.bundle.min.js
           curl -fsS -o /dev/null http://127.0.0.1:18080/vendor/chartjs/chart.umd.js
+          curl -fsS -o /dev/null http://127.0.0.1:18080/vendor/chartjs-zoom/chartjs-plugin-zoom.min.js
           curl -fsS -X POST http://127.0.0.1:18080/api/radar \
             -H "Content-Type: application/json" \
             -d '{"timestamp":1700000000,"presence":true,"distance_cm":140,"mode":"ASCII"}'

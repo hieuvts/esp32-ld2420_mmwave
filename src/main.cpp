@@ -29,6 +29,7 @@ void loop() {
   ConsoleLogger::pollSerialCommands();
   WebDashboard::update();
   HttpService::processQueue();
+  DeviceHealth::update();
 
   StatusLed::setSensorFault(!Ld2420Sensor::isHealthy());
   StatusLed::update();

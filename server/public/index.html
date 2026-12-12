@@ -26,10 +26,15 @@
     <div class="card border-secondary-subtle mb-3">
       <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center gap-3 small">
         <div class="d-flex align-items-center gap-2">
-          <label for="winSel" class="text-secondary mb-0">Window</label>
+          <label for="winSel" class="text-secondary mb-0">Range</label>
           <select id="winSel" class="form-select form-select-sm w-auto">
-            <option value="24h">Last 24h</option>
-            <option value="7d" selected>Last 7 days</option>
+            <option value="6h">Last 6 hours</option>
+            <option value="12h">Last 12 hours</option>
+            <option value="24h" selected>Last 24 hours</option>
+            <option value="today">Today (00:00 &rarr; now)</option>
+            <option value="yesterday">Yesterday (full day)</option>
+            <option value="yesterday_now">Yesterday &rarr; Now</option>
+            <option value="7d">Last 7 days</option>
             <option value="30d">Last 30 days</option>
             <option value="all">All time</option>
           </select>
@@ -61,11 +66,27 @@
     <!-- Summary Highlight Cards -->
     <div class="row g-3 mb-4" id="cardsGrid"></div>
 
-    <!-- 24-Hour Chart.js Stacked Bar Chart -->
+    <!-- Activity Chart (Chronological Timeline + 00-23 Hour-of-Day Profile + Wheel Zoom/Drag Pan) -->
     <div class="card border-secondary-subtle mb-4">
-      <div class="card-header d-flex justify-content-between align-items-center py-2">
-        <span class="fw-semibold small">24-Hour Activity Pattern</span>
-        <span class="text-secondary small">Hover bars for occupancy &amp; closest approach</span>
+      <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2 py-2">
+        <div class="d-flex align-items-center gap-2">
+          <span class="fw-semibold small" id="chartTitle">Activity Timeline</span>
+          <span id="bucketBadge" class="badge text-bg-secondary fw-normal">1h</span>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+          <span class="text-secondary d-none d-md-inline" style="font-size:0.76rem;">Scroll to zoom &bull; Drag to pan</span>
+          <button id="resetZoomBtn" type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 d-none" style="font-size:0.76rem;">
+            Reset Zoom
+          </button>
+          <div class="btn-group btn-group-sm" role="group" aria-label="Chart mode">
+            <button type="button" id="modeTimelineBtn" class="btn btn-outline-info active py-0 px-2" style="font-size:0.78rem;">
+              Timeline
+            </button>
+            <button type="button" id="modeHourlyBtn" class="btn btn-outline-info py-0 px-2" style="font-size:0.78rem;">
+              24h Profile
+            </button>
+          </div>
+        </div>
       </div>
       <div class="card-body">
         <div class="chart-wrap">
@@ -144,6 +165,7 @@
 
   <script src="/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
   <script src="/vendor/chartjs/chart.umd.js"></script>
+  <script src="/vendor/chartjs-zoom/chartjs-plugin-zoom.min.js"></script>
   <script src="/js/app.js"></script>
 </body>
 </html>

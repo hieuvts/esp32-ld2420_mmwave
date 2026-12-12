@@ -1,30 +1,44 @@
 const express = require('express');
-const { analyzePatterns } = require('../services/patterns');
-
-const WINDOWS_MS = {
-  '24h': 24 * 3600 * 1000,
-  '7d': 7 * 24 * 3600 * 1000,
-  '30d': 30 * 24 * 3600 * 1000,
-};
+const { analyzePatterns, resolveWindowRange } = require('../services/patterns');
 
 const clamp = (v, fallback, min, max) => Math.min(Math.max(Number(v) || fallback, min), max);
 
-// GET /api/patterns?window=7d&closeCm=110&lingerSec=15
+// GET /api/patterns?window=24h&closeCm=110&lingerSec=15
 module.exports = function patternsRoutes({ repo, config }) {
   const router = express.Router();
 
   router.get('/api/patterns', (req, res) => {
-    const win = WINDOWS_MS[req.query.window] ? String(req.query.window) : req.query.window === 'all' ? 'all' : '7d';
+    const summary = repo.getSummary();
+    const nowMs = Date.now();
+    const range = resolveWindowRange(String(req.query.window || '24h'), {
+      nowMs,
+      tz: config.TZ,
+      firstAtMs: summary?.first_at || null,
+    });
+
     const closeCm = clamp(req.query.closeCm, 110, 20, 600);
     const lingerSec = clamp(req.query.lingerSec, 15, 3, 600);
-    const sinceMs = WINDOWS_MS[win] ? Date.now() - WINDOWS_MS[win] : 0;
 
-    const report = analyzePatterns(repo.listSince(sinceMs), { tz: config.TZ, closeCm, lingerSec });
+    const rows = repo.listBetween(range.startMs, range.endMs);
+    const report = analyzePatterns(rows, {
+      tz: config.TZ,
+      closeCm,
+      lingerSec,
+      now: Math.min(nowMs, range.endMs),
+      startMs: range.startMs,
+      endMs: range.endMs,
+    });
 
     res.json({
       tz: config.TZ,
-      params: { window: win, closeCm, lingerSec },
-      summary: repo.getSummary(),
+      params: {
+        window: range.window,
+        start_at: range.startMs,
+        end_at: range.endMs,
+        closeCm,
+        lingerSec,
+      },
+      summary,
       ...report,
       recent_raw: repo.listRecent(30),
     });

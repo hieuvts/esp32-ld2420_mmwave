@@ -26,6 +26,7 @@ function createApp({ repo, config }) {
   const vendorRoot = path.join(__dirname, '..', 'node_modules');
   app.use('/vendor/bootstrap', express.static(path.join(vendorRoot, 'bootstrap', 'dist')));
   app.use('/vendor/chartjs', express.static(path.join(vendorRoot, 'chart.js', 'dist')));
+  app.use('/vendor/chartjs-zoom', express.static(path.join(vendorRoot, 'chartjs-plugin-zoom', 'dist')));
 
   // Dashboard: plain static files (index.html, css/, js/) — no build step
   app.use(express.static(path.join(__dirname, '..', 'public')));

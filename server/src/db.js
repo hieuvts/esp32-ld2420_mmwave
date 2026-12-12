@@ -69,6 +69,12 @@ function openDb(dbPath) {
       WHERE received_at >= ?
       ORDER BY received_at ASC, id ASC
     `),
+    between: db.prepare(`
+      SELECT id, received_at, presence, distance_cm
+      FROM radar_events
+      WHERE received_at >= ? AND received_at <= ?
+      ORDER BY received_at ASC, id ASC
+    `),
     deleteAll: db.prepare(`DELETE FROM radar_events`),
     resetSeq: db.prepare(`DELETE FROM sqlite_sequence WHERE name = 'radar_events'`),
     insertHealth: db.prepare(`
@@ -84,6 +90,12 @@ function openDb(dbPath) {
       WHERE id IN (SELECT MAX(id) FROM device_health GROUP BY device_id)
       ORDER BY device_id ASC
     `),
+    recentHealth: db.prepare(`
+      SELECT *
+      FROM device_health
+      ORDER BY id DESC
+      LIMIT ?
+    `),
   };
 
   return {
@@ -94,6 +106,7 @@ function openDb(dbPath) {
     getSummary: () => stmt.summary.get(),
     listRecent: (limit) => stmt.recent.all(limit),
     listSince: (sinceMs) => stmt.since.all(sinceMs),
+    listBetween: (startMs, endMs) => stmt.between.all(startMs, endMs),
     clearAll() {
       const r = stmt.deleteAll.run();
       stmt.resetSeq.run(); // next event starts again at #1
@@ -119,6 +132,7 @@ function openDb(dbPath) {
       return Number(r.lastInsertRowid);
     },
     listLatestDeviceHealth: () => stmt.latestHealthByDevice.all(),
+    listDeviceHealthHistory: (limit) => stmt.recentHealth.all(limit),
     close: () => db.close(),
   };
 }

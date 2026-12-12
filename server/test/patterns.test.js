@@ -1,6 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { analyzePatterns, summarizePath } = require('../src/services/patterns');
+const {
+  analyzePatterns,
+  summarizePath,
+  resolveWindowRange,
+} = require('../src/services/patterns');
 const { openDb } = require('../src/db');
 
 // Helper: build an epoch ms timestamp in Asia/Ho_Chi_Minh (+07:00)
@@ -140,4 +144,46 @@ test('device_health stores latest per device, prunes >7d rows, and survives clea
   } finally {
     repo.close();
   }
+});
+
+test('resolveWindowRange and chronological timeline end at now with adaptive buckets', () => {
+  const tz = 'Asia/Ho_Chi_Minh';
+  const nowMs = Date.parse('2026-12-12T18:05:00+07:00');
+
+  // "today" starts at 00:00:00+07:00 on 2026-12-12
+  const todayRange = resolveWindowRange('today', { nowMs, tz });
+  assert.equal(todayRange.startMs, Date.parse('2026-12-12T00:00:00+07:00'));
+  assert.equal(todayRange.endMs, nowMs);
+
+  // "yesterday" spans strictly 2026-12-11 00:00:00.000 -> 23:59:59.999 (+07:00)
+  const yestRange = resolveWindowRange('yesterday', { nowMs, tz });
+  assert.equal(yestRange.startMs, Date.parse('2026-12-11T00:00:00+07:00'));
+  assert.equal(yestRange.endMs, Date.parse('2026-12-12T00:00:00+07:00') - 1);
+
+  // "yesterday_now" spans yesterday 00:00 -> now
+  const ynRange = resolveWindowRange('yesterday_now', { nowMs, tz });
+  assert.equal(ynRange.startMs, Date.parse('2026-12-11T00:00:00+07:00'));
+  assert.equal(ynRange.endMs, nowMs);
+
+  // "6h" uses 15-minute buckets; "24h" uses 1-hour buckets ending at current hour (12-12 18:00)
+  const sixH = resolveWindowRange('6h', { nowMs, tz });
+  const rep6 = analyzePatterns([], { tz, closeCm: 110, lingerSec: 15, startMs: sixH.startMs, endMs: sixH.endMs });
+  assert.equal(rep6.timeline.step_label, '15m');
+
+  const dayRange = resolveWindowRange('24h', { nowMs, tz });
+  const rows = [
+    { id: 1, received_at: Date.parse('2026-12-12T18:01:00+07:00'), presence: 1, distance_cm: 85 },
+    { id: 2, received_at: Date.parse('2026-12-12T18:01:09+07:00'), presence: 0, distance_cm: 0 },
+  ];
+  const rep24 = analyzePatterns(rows, {
+    tz,
+    closeCm: 110,
+    lingerSec: 15,
+    startMs: dayRange.startMs,
+    endMs: dayRange.endMs,
+  });
+  assert.equal(rep24.timeline.step_label, '1h');
+  const lastBucket = rep24.timeline.buckets[rep24.timeline.buckets.length - 1];
+  assert.equal(lastBucket.label, '12-12 18:00');
+  assert.equal(lastBucket.visits, 1);
 });

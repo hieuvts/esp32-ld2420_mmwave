@@ -33,7 +33,7 @@ module.exports = function deviceHealthRoutes({ repo }) {
     res.json({ ok: true, id });
   });
 
-  router.get('/api/device-health', (_req, res) => {
+  router.get('/api/device-health', (req, res) => {
     const now = Date.now();
     const devices = repo.listLatestDeviceHealth().map((d) => ({
       ...d,
@@ -41,11 +41,17 @@ module.exports = function deviceHealthRoutes({ repo }) {
       age_s: Math.max(0, Math.round((now - d.received_at) / 1000)),
     }));
 
-    res.json({
+    const historyLimit = Math.min(Math.max(Number(req.query.history) || 0, 0), 1000);
+    const payload = {
       now,
       online_threshold_ms: ONLINE_THRESHOLD_MS,
       devices,
-    });
+    };
+    if (historyLimit > 0) {
+      payload.history = repo.listDeviceHealthHistory(historyLimit);
+    }
+
+    res.json(payload);
   });
 
   return router;
