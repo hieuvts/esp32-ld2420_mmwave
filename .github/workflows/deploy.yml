@@ -1,0 +1,36 @@
+name: Deploy via Arcane
+
+on:
+  workflow_run:
+    workflows: ["CI"]        # must match the name: line in ci.yml
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write      # lets the job log in to Tailscale
+
+jobs:
+  deploy:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Join tailnet
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:github-action
+          ping: pm-docker-arcane-hub
+
+      - name: Call Arcane webhook
+        env:
+          WEBHOOK_URL: ${{ secrets.ARCANE_WEBHOOK_URL }}
+        run: |
+          curl --fail --silent --show-error --max-time 60 \
+            --retry 3 --retry-all-errors \
+            -X POST "$WEBHOOK_URL"
