@@ -6,6 +6,7 @@
 #include "web_dashboard.h"
 #include "http_service.h"
 #include "device_health.h"
+#include "bmp280_sensor.h"
 
 void setup() {
   ConsoleLogger::init(115200);
@@ -13,6 +14,7 @@ void setup() {
 
   StatusLed::init();
   Ld2420Sensor::init(); // Forces GPIO4 LOW immediately so white flash LED stays OFF
+  Bmp280Sensor::init(); // I2C on SDA=GPIO14 / SCL=GPIO15
 
   NetworkManager::init();
   HttpService::init();
@@ -26,6 +28,7 @@ void setup() {
 void loop() {
   NetworkManager::update();
   Ld2420Sensor::update();
+  Bmp280Sensor::update();
   ConsoleLogger::pollSerialCommands();
   WebDashboard::update();
   HttpService::processQueue();

@@ -16,6 +16,39 @@ Modular PlatformIO (Arduino framework) firmware for an **AI-Thinker ESP32-CAM** 
 | `RX` | `GPIO4` (`Serial2` TX, pulsed) | ESP32 TX → Radar UART RX *(Held `LOW` during normal operation so the ESP32-CAM white flash LED stays **OFF**; attached as UART TX for only ~100 ms when saving config!)* |
 | — | `GPIO33` | Onboard active-LOW red status LED (1 blink / 10 s = radar healthy, 2 blinks / 10 s = waiting for frames) |
 
+**BMP280 (temperature + pressure, I2C)** — optional; the firmware auto-detects it at `0x76`/`0x77` and prints the chip ID at boot (`0x58` = BMP280, `0x60` = BME280).
+
+| BMP280 Pin | ESP32-CAM Pin | Role & Notes |
+|---|---|---|
+| `VCC` | `3V3` | 3.3 V power |
+| `GND` | `GND` | Common ground |
+| `SDA` | `GPIO14` | I2C data |
+| `SCL` | `GPIO15` | I2C clock *(strapping pin; HIGH via pull-up is its normal boot state)* |
+| `CSB` | `3V3` (or open if the module pulls it up) | Selects I2C mode |
+| `SDO` | `GND` | I2C address `0x76` (`3V3` → `0x77`) |
+
+Readings appear on the dashboard and under `env` in `GET /api/status`. Mount the BMP280 a few cm away from the ESP32-CAM so board heat doesn't skew the temperature.
+
+### Full ESP32-CAM GPIO Map
+
+| GPIO | Used by | Notes |
+|---|---|---|
+| `1` / `3` | USB Serial (UART0) | Logging + wired flashing |
+| `2` | LD2420 `OT1` → `Serial2` RX | Boot-strapping pin |
+| `4` | LD2420 `RX` (pulsed TX) / Flash LED | Held `LOW` except ~100 ms config writes |
+| `14` | BMP280 `SDA` | I2C (`Wire`) |
+| `15` | BMP280 `SCL` | Strapping pin; HIGH via pull-up is fine |
+| `33` | Onboard red status LED | Not on header |
+| `13` | **Free** | Reserved for a future 3 mm indicator LED (`GPIO13 → 220–330 Ω → LED → GND`) |
+| `12` | **Free** | Output only — must **not** be pulled HIGH at boot (selects 1.8 V flash → boot failure) |
+| `16` | Avoid | PSRAM chip select |
+| `0` | Avoid | Boot mode strap + camera XCLK |
+| `0, 5, 18, 19, 21, 22, 23, 25, 26, 27, 32, 34, 35, 36, 39` | Camera connector | No overlap with the pins above — the camera module can stay plugged in (idle; firmware never initializes it). Camera SCCB uses its own I2C bus on `26`/`27`. |
+
+> **Keep the SD card slot empty.** The SD interface shares `GPIO2, 4, 12, 13, 14, 15` and would conflict with the LD2420, the BMP280, and the free pins.
+
+> **No analog inputs available with Wi-Fi on.** All header GPIOs (`12–15`, `2`, `4`, `0`) are on ADC2, which is unusable while Wi-Fi runs. For analog sensors (e.g. an NTC divider), add an **ADS1115** I2C ADC on the same `GPIO14`/`GPIO15` bus (addr `0x48`), or repurpose `GPIO33` (ADC1) by removing the onboard LED.
+
 ## Understanding LD2420 Settings & Behavior
 
 - **Gates (`0` – `15`, ~0.70 m each):** Setting **Max Distance (Gate)** creates a hard outer cutoff (e.g., `Gate 5` ≈ `3.5 m`). Because 24 GHz radio waves pass through wooden doors, glass, and thin drywall, set `Max Gate` slightly shorter than your room's wall/door distance to ignore hallway movement.

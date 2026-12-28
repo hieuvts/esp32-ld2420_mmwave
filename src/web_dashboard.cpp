@@ -1,5 +1,6 @@
 #include "web_dashboard.h"
 #include "ld2420_sensor.h"
+#include "bmp280_sensor.h"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ArduinoJson.h>
@@ -69,6 +70,15 @@ namespace {
       <div class="label">RX Bytes / Frames</div>
       <div class="meta" id="countsVal">--</div>
     </div>
+    <div class="card">
+      <div class="label">Temperature</div>
+      <div class="val" id="tempVal">-- &deg;C</div>
+    </div>
+    <div class="card">
+      <div class="label">Pressure</div>
+      <div class="val" id="pressVal">-- hPa</div>
+      <div class="sub" id="envChip">sensor: --</div>
+    </div>
   </section>
 
   <section class="cfg-box">
@@ -106,6 +116,9 @@ namespace {
     const distEl = document.getElementById('distVal');
     const uartEl = document.getElementById('uartVal');
     const countsEl = document.getElementById('countsVal');
+    const tempEl = document.getElementById('tempVal');
+    const pressEl = document.getElementById('pressVal');
+    const envChipEl = document.getElementById('envChip');
     const logPre = document.getElementById('logPre');
     const baudBtn = document.getElementById('baudBtn');
     const saveCfgBtn = document.getElementById('saveCfgBtn');
@@ -126,6 +139,15 @@ namespace {
         uartEl.textContent = d.baud + ' bps (' + d.mode + (d.baud_locked ? ', locked' : ', probing') + ')';
         const age = d.last_frame_age_ms >= 0 ? (d.last_frame_age_ms / 1000).toFixed(1) + 's ago' : 'none yet';
         countsEl.textContent = d.rx_bytes + ' B / ' + d.valid_frames + ' frames (' + age + ')';
+        if (d.env && d.env.present && d.env.temperature_c !== null) {
+          tempEl.textContent = d.env.temperature_c.toFixed(1) + ' \u00B0C';
+          pressEl.textContent = d.env.pressure_hpa.toFixed(1) + ' hPa';
+          envChipEl.textContent = 'sensor: ' + d.env.chip + ' @ 0x' + d.env.i2c_addr.toString(16);
+        } else {
+          tempEl.textContent = '-- \u00B0C';
+          pressEl.textContent = '-- hPa';
+          envChipEl.textContent = 'sensor: not found (GPIO14/15)';
+        }
         baudBtn.textContent = 'Switch to ' + (d.baud === 115200 ? '256000' : '115200') + ' baud';
 
         if (!syncedCfgOnce && d.config) {
@@ -202,6 +224,21 @@ void WebDashboard::init() {
     doc["valid_frames"]      = snap.valid_frames;
     doc["last_frame_age_ms"] = snap.last_frame_age_ms;
     doc["uptime_s"]          = millis() / 1000;
+
+    EnvSnapshot env = Bmp280Sensor::getSnapshot();
+    JsonObject envObj = doc["env"].to<JsonObject>();
+    envObj["present"]  = env.present;
+    envObj["chip"]     = Bmp280Sensor::chipName(env.chip_id);
+    envObj["chip_id"]  = env.chip_id;
+    envObj["i2c_addr"] = env.i2c_addr;
+    if (env.present && !isnan(env.temperature_c)) {
+      envObj["temperature_c"] = serialized(String(env.temperature_c, 2));
+      envObj["pressure_hpa"]  = serialized(String(env.pressure_hpa, 2));
+    } else {
+      envObj["temperature_c"] = nullptr;
+      envObj["pressure_hpa"]  = nullptr;
+    }
+    envObj["last_read_age_ms"] = env.last_read_age_ms;
 
     JsonObject cfgObj = doc["config"].to<JsonObject>();
     cfgObj["min_gate"]  = cfg.min_gate;

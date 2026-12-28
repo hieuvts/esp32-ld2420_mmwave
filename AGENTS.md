@@ -14,6 +14,7 @@ Concise project instructions for coding agents working in this repository.
   - `ConsoleLogger` (`console_logger.h/.cpp`) — Serial banner, throttled radar event output, and `'b'` hotkey baud toggle.
   - `HttpService` (`http_service.h/.cpp`) — Optional outbound HTTP client: non-blocking queue that POSTs state-change events to an external server at `REPORT_TO_URL`, plus Telegram alerts on a background task (each active only if its macros are defined in `include/secrets.h`).
   - `DeviceHealth` (`device_health.h/.cpp`) — Standalone, reusable ESP32 telemetry module (`esp_timer` 1 s CPU sampler + non-blocking `update()` in `loop()`) that POSTs 60 s stats (`cpu0_pct`, `cpu1_pct`, `free_heap_kb`, `min_heap_kb`, `rssi_dbm`, `uptime_s`, `reset_reason`) to `HEALTH_REPORT_URL` (or auto-derives `/api/heartbeat` from `REPORT_TO_URL`).
+  - `Bmp280Sensor` (`bmp280_sensor.h/.cpp`) — Self-contained BMP280/BME280 I2C driver (`SDA=GPIO14`, `SCL=GPIO15`, addr `0x76`/`0x77`, chip-ID detect), normal-mode reads every 2 s, 10 s re-probe; exposed as `env` in `/api/status` and dashboard cards.
 - `include/secrets.h` — Gitignored local secrets (`WIFI_SSID`, `WIFI_PASS`, optional `REPORT_TO_URL`, `DEVICE_ID`, `HEALTH_REPORT_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`); template in `include/secrets.h.example`.
 
 ## 2. Build, Flash & Monitor Commands
