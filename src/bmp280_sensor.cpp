@@ -64,10 +64,12 @@ namespace {
       calib.P4 = (int16_t)u16(12); calib.P5 = (int16_t)u16(14); calib.P6 = (int16_t)u16(16);
       calib.P7 = (int16_t)u16(18); calib.P8 = (int16_t)u16(20); calib.P9 = (int16_t)u16(22);
 
-      // config: standby 500 ms (t_sb=100), IIR filter x16 (100), SPI3w off
-      // ctrl_meas: osrs_t x2 (010), osrs_p x16 (101), NORMAL mode (11)
-      if (!writeReg(REG_CONFIG, (0b100 << 5) | (0b100 << 2))) return false;
-      if (!writeReg(REG_CTRL_MEAS, (0b010 << 5) | (0b101 << 2) | 0b11)) return false;
+      // Put chip in SLEEP first so REG_CONFIG writes are never ignored across warm/OTA reboots.
+      // config: standby 1000 ms (t_sb=101), IIR filter x4 (010), SPI3w off
+      // ctrl_meas: osrs_t x2 (010), osrs_p x8 (100), NORMAL mode (11) -> <2.5% active duty cycle
+      if (!writeReg(REG_CTRL_MEAS, 0x00)) return false;
+      if (!writeReg(REG_CONFIG, (0b101 << 5) | (0b010 << 2))) return false;
+      if (!writeReg(REG_CTRL_MEAS, (0b010 << 5) | (0b100 << 2) | 0b11)) return false;
 
       snap.present = true;
       failCount = 0;

@@ -7,6 +7,7 @@
 #include "http_service.h"
 #include "device_health.h"
 #include "bmp280_sensor.h"
+#include "camera_service.h"
 
 void setup() {
   ConsoleLogger::init(115200);
@@ -15,6 +16,7 @@ void setup() {
   StatusLed::init();
   Ld2420Sensor::init(); // Forces GPIO4 LOW immediately so white flash LED stays OFF
   Bmp280Sensor::init(); // I2C on SDA=GPIO14 / SCL=GPIO15
+  CameraService::init(); // OV2640 camera (non-fatal if disconnected)
 
   NetworkManager::init();
   HttpService::init();

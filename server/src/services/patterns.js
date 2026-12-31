@@ -337,11 +337,101 @@ function analyzePatterns(rows, opts) {
   return buildReport(visits, timelineOpts);
 }
 
+/**
+ * Build an adaptive BMP280 temperature/pressure series from device_health rows,
+ * preserving exact raw min/max stats while keeping long 7d/30d payloads compact.
+ */
+function buildEnvSeries(rows, { startMs, endMs, tz = 'UTC', window = '24h' }) {
+  let tempMin = null;
+  let tempMax = null;
+  let pressMin = null;
+  let pressMax = null;
+
+  for (const r of rows) {
+    if (typeof r.env_temp_c === 'number') {
+      tempMin = tempMin === null ? r.env_temp_c : Math.min(tempMin, r.env_temp_c);
+      tempMax = tempMax === null ? r.env_temp_c : Math.max(tempMax, r.env_temp_c);
+    }
+    if (typeof r.env_pressure_hpa === 'number') {
+      pressMin = pressMin === null ? r.env_pressure_hpa : Math.min(pressMin, r.env_pressure_hpa);
+      pressMax = pressMax === null ? r.env_pressure_hpa : Math.max(pressMax, r.env_pressure_hpa);
+    }
+  }
+
+  const MIN = 60 * 1000;
+  const HOUR = 60 * MIN;
+  const DAY = 24 * HOUR;
+  const span = Math.max(HOUR, endMs - startMs);
+
+  let bucketMs = 0;
+  let stepLabel = '1m';
+  if (span > 7.5 * DAY) {
+    bucketMs = HOUR;
+    stepLabel = '1h avg';
+  } else if (span > 25 * HOUR) {
+    bucketMs = 15 * MIN;
+    stepLabel = '15m avg';
+  } else if (span > 12.5 * HOUR) {
+    bucketMs = 2 * MIN;
+    stepLabel = '2m avg';
+  }
+
+  let points;
+  if (bucketMs === 0 || rows.length <= 720) {
+    if (rows.length <= 720) stepLabel = '1m';
+    points = rows.map((r) => ({
+      ts: r.received_at,
+      temp_c: r.env_temp_c,
+      pressure_hpa: r.env_pressure_hpa,
+    }));
+  } else {
+    const grouped = new Map();
+    for (const r of rows) {
+      const slot = Math.floor(r.received_at / bucketMs) * bucketMs;
+      let g = grouped.get(slot);
+      if (!g) {
+        g = { ts: slot, tSum: 0, tCnt: 0, pSum: 0, pCnt: 0 };
+        grouped.set(slot, g);
+      }
+      if (typeof r.env_temp_c === 'number') {
+        g.tSum += r.env_temp_c;
+        g.tCnt++;
+      }
+      if (typeof r.env_pressure_hpa === 'number') {
+        g.pSum += r.env_pressure_hpa;
+        g.pCnt++;
+      }
+    }
+    points = [...grouped.values()].map((g) => ({
+      ts: g.ts,
+      temp_c: g.tCnt ? Number((g.tSum / g.tCnt).toFixed(2)) : null,
+      pressure_hpa: g.pCnt ? Number((g.pSum / g.pCnt).toFixed(2)) : null,
+    }));
+  }
+
+  return {
+    window,
+    start_at: startMs,
+    end_at: endMs,
+    tz,
+    step_label: stepLabel,
+    stats: {
+      count: rows.length,
+      temp_min: tempMin,
+      temp_max: tempMax,
+      pressure_min: pressMin,
+      pressure_max: pressMax,
+    },
+    points,
+  };
+}
+
 module.exports = {
   analyzePatterns,
   stitchVisits,
   buildReport,
   buildTimeline,
+  buildEnvSeries,
   resolveWindowRange,
   startOfLocalDayMs,
   summarizePath,

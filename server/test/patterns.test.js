@@ -4,6 +4,7 @@ const {
   analyzePatterns,
   summarizePath,
   resolveWindowRange,
+  buildEnvSeries,
 } = require('../src/services/patterns');
 const { openDb } = require('../src/db');
 
@@ -99,15 +100,16 @@ test('db repository inserts, queries, and resets ID sequence on clearAll', () =>
   }
 });
 
-test('device_health stores latest per device, prunes >7d rows, and survives clearAll', () => {
+test('device_health stores BMP280 env fields, retains <=30d rows, prunes >30d rows, and survives clearAll', () => {
   const repo = openDb(':memory:');
   try {
     const now = 1797000000000;
+    const thirtyOneDaysAgo = now - 31 * 24 * 3600 * 1000;
     const eightDaysAgo = now - 8 * 24 * 3600 * 1000;
 
     repo.insertDeviceHealth({
-      receivedAt: eightDaysAgo,
-      deviceId: 'old-board',
+      receivedAt: thirtyOneDaysAgo,
+      deviceId: 'expired-board',
       uptimeS: 100,
       freeHeapKb: 180,
       minHeapKb: 160,
@@ -116,8 +118,27 @@ test('device_health stores latest per device, prunes >7d rows, and survives clea
       cpu0Pct: 5,
       cpu1Pct: 2,
       chipTempC: 49.5,
+      envTempC: 27.15,
+      envPressureHpa: 1009.8,
       resetReason: 'POWERON',
       sourceIp: '192.168.1.30',
+    });
+
+    repo.insertDeviceHealth({
+      receivedAt: eightDaysAgo,
+      deviceId: 'esp32cam-ld2420',
+      uptimeS: 1800,
+      freeHeapKb: 190,
+      minHeapKb: 170,
+      freePsramKb: 4092,
+      rssiDbm: -59,
+      cpu0Pct: 7,
+      cpu1Pct: 3,
+      chipTempC: null,
+      envTempC: 28.12,
+      envPressureHpa: 1010.95,
+      resetReason: 'POWERON',
+      sourceIp: '192.168.1.25',
     });
 
     repo.insertDeviceHealth({
@@ -131,18 +152,114 @@ test('device_health stores latest per device, prunes >7d rows, and survives clea
       cpu0Pct: 8,
       cpu1Pct: 3,
       chipTempC: 53.3,
+      envTempC: 28.64,
+      envPressureHpa: 1011.42,
       resetReason: 'POWERON',
       sourceIp: '192.168.1.25',
     });
 
-    // Clearing radar_events should not touch device_health, and >7d old-board row should be pruned
+    // Clearing radar_events must not touch device_health; >30d row is pruned while 8d row is kept
     repo.clearAll();
     const latest = repo.listLatestDeviceHealth();
     assert.equal(latest.length, 1);
     assert.equal(latest[0].device_id, 'esp32cam-ld2420');
     assert.equal(latest[0].cpu0_pct, 8);
+    assert.equal(latest[0].env_temp_c, 28.64);
+    assert.equal(latest[0].env_pressure_hpa, 1011.42);
+
+    const envRows = repo.listEnvBetween(now - 10 * 24 * 3600 * 1000, now);
+    assert.equal(envRows.length, 2);
+    assert.equal(envRows[0].env_temp_c, 28.12);
+    assert.equal(envRows[1].env_pressure_hpa, 1011.42);
   } finally {
     repo.close();
+  }
+});
+
+test('openDb auto-migrates pre-BMP280 device_health table and buildEnvSeries summarizes history', () => {
+  const os = require('node:os');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { DatabaseSync } = require('node:sqlite');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ld2420-mig-'));
+  const dbFile = path.join(tmpDir, 'legacy.sqlite');
+
+  // Simulate an existing Docker volume created before env_temp_c / env_pressure_hpa existed
+  const raw = new DatabaseSync(dbFile);
+  raw.exec(`
+    CREATE TABLE device_health (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      received_at INTEGER NOT NULL,
+      device_id TEXT NOT NULL,
+      uptime_s INTEGER NOT NULL,
+      free_heap_kb INTEGER NOT NULL,
+      min_heap_kb INTEGER NOT NULL,
+      free_psram_kb INTEGER NOT NULL,
+      rssi_dbm INTEGER NOT NULL,
+      cpu0_pct INTEGER NOT NULL,
+      cpu1_pct INTEGER NOT NULL,
+      chip_temp_c REAL,
+      reset_reason TEXT,
+      source_ip TEXT
+    );
+  `);
+  raw.close();
+
+  const repo = openDb(dbFile);
+  try {
+    const t0 = 1797000000000;
+    repo.insertDeviceHealth({
+      receivedAt: t0 - 60000,
+      deviceId: 'esp32cam-ld2420',
+      uptimeS: 60,
+      freeHeapKb: 186,
+      minHeapKb: 170,
+      freePsramKb: 4000,
+      rssiDbm: -56,
+      cpu0Pct: 5,
+      cpu1Pct: 2,
+      envTempC: 28.1,
+      envPressureHpa: 1010.9,
+      resetReason: 'POWERON',
+      sourceIp: '192.168.1.25',
+    });
+    repo.insertDeviceHealth({
+      receivedAt: t0,
+      deviceId: 'esp32cam-ld2420',
+      uptimeS: 120,
+      freeHeapKb: 185,
+      minHeapKb: 170,
+      freePsramKb: 4000,
+      rssiDbm: -55,
+      cpu0Pct: 6,
+      cpu1Pct: 2,
+      envTempC: 28.47,
+      envPressureHpa: 1011.23,
+      resetReason: 'POWERON',
+      sourceIp: '192.168.1.25',
+    });
+
+    const latest = repo.listLatestDeviceHealth();
+    assert.equal(latest.length, 1);
+    assert.equal(latest[0].env_temp_c, 28.47);
+    assert.equal(latest[0].env_pressure_hpa, 1011.23);
+
+    const rows = repo.listEnvBetween(t0 - 3600000, t0);
+    const series = buildEnvSeries(rows, {
+      startMs: t0 - 3600000,
+      endMs: t0,
+      tz: 'Asia/Ho_Chi_Minh',
+      window: '6h',
+    });
+    assert.equal(series.points.length, 2);
+    assert.equal(series.stats.temp_min, 28.1);
+    assert.equal(series.stats.temp_max, 28.47);
+    assert.equal(series.stats.pressure_min, 1010.9);
+    assert.equal(series.stats.pressure_max, 1011.23);
+  } finally {
+    repo.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 

@@ -1,12 +1,14 @@
 #include "web_dashboard.h"
 #include "ld2420_sensor.h"
 #include "bmp280_sensor.h"
+#include "camera_service.h"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ArduinoJson.h>
 
 namespace {
   WebServer server(80);
+  const char* gpio13ModeLabel = "INPUT";
 
   const char INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <html lang="en">
@@ -40,7 +42,14 @@ namespace {
     .cfg-msg { font-size:0.82rem; margin-top:8px; color:var(--muted); }
     .msg-ok { color:#51cf66; }
     .msg-err { color:#ff7b72; }
-    .log-box { background:var(--card); border:1px solid var(--border); border-radius:8px; padding:14px 16px; }
+    .log-box { background:var(--card); border:1px solid var(--border); border-radius:8px; padding:14px 16px; margin-bottom:16px; }
+    .cam-box { background:var(--card); border:1px solid var(--border); border-radius:8px; padding:14px 16px; margin-bottom:16px; }
+    .gpio-box { background:var(--card); border:1px solid var(--border); border-radius:8px; padding:14px 16px; }
+    .gpio-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:10px; }
+    .cam-bar { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+    .cam-preview { margin-top:12px; background:#0d0f12; border:1px solid var(--border); border-radius:6px; min-height:180px; display:flex; align-items:center; justify-content:center; overflow:hidden; }
+    .cam-preview img { display:none; max-width:100%; max-height:320px; width:auto; height:auto; }
+    .cam-placeholder { color:var(--muted); font-size:0.84rem; padding:24px; text-align:center; }
     pre { margin-top:10px; background:#0d0f12; border:1px solid var(--border); border-radius:6px; padding:10px 12px; font-family:ui-monospace,Consolas,monospace; font-size:0.82rem; color:#c9d1d9; max-height:280px; overflow-y:auto; white-space:pre-wrap; }
   </style>
 </head>
@@ -73,6 +82,7 @@ namespace {
     <div class="card">
       <div class="label">Temperature</div>
       <div class="val" id="tempVal">-- &deg;C</div>
+      <div class="sub" id="tempSub">exact: --</div>
     </div>
     <div class="card">
       <div class="label">Pressure</div>
@@ -111,12 +121,38 @@ namespace {
     <pre id="logPre">Waiting for data...</pre>
   </section>
 
+  <section class="cam-box">
+    <div class="cam-bar">
+      <div>
+        <div class="label">Camera Snapshot</div>
+        <div class="sub" id="camStatus">Click Capture to grab a frame from OV2640</div>
+      </div>
+      <button id="captureBtn" class="btn-save" type="button">Capture</button>
+    </div>
+    <div class="cam-preview">
+      <img id="camImg" alt="Camera snapshot">
+      <div class="cam-placeholder" id="camPlaceholder">No photo captured yet</div>
+    </div>
+  </section>
+
+  <section class="gpio-box">
+    <div class="label">GPIO13 Diagnostic Test</div>
+    <div class="sub" id="gpio13Status">Mode: INPUT • Read: --</div>
+    <div class="gpio-row">
+      <button type="button" onclick="setGpio13('high')">Drive HIGH (~3.3V)</button>
+      <button type="button" onclick="setGpio13('low')">Drive LOW (0V)</button>
+      <button type="button" onclick="setGpio13('pullup')">INPUT_PULLUP</button>
+      <button type="button" onclick="setGpio13('input')">INPUT (Hi-Z)</button>
+    </div>
+  </section>
+
   <script>
     const presenceEl = document.getElementById('presenceVal');
     const distEl = document.getElementById('distVal');
     const uartEl = document.getElementById('uartVal');
     const countsEl = document.getElementById('countsVal');
     const tempEl = document.getElementById('tempVal');
+    const tempSubEl = document.getElementById('tempSub');
     const pressEl = document.getElementById('pressVal');
     const envChipEl = document.getElementById('envChip');
     const logPre = document.getElementById('logPre');
@@ -125,7 +161,15 @@ namespace {
     const maxGateSel = document.getElementById('maxGateSel');
     const delayInput = document.getElementById('delayInput');
     const cfgMsg = document.getElementById('cfgMsg');
+    const captureBtn = document.getElementById('captureBtn');
+    const camStatus = document.getElementById('camStatus');
+    const camImg = document.getElementById('camImg');
+    const camPlaceholder = document.getElementById('camPlaceholder');
+    const gpio13Status = document.getElementById('gpio13Status');
     let syncedCfgOnce = false;
+    let lastCamUrl = null;
+    let sessionTempMin = null;
+    let sessionTempMax = null;
 
     async function refresh() {
       try {
@@ -140,11 +184,19 @@ namespace {
         const age = d.last_frame_age_ms >= 0 ? (d.last_frame_age_ms / 1000).toFixed(1) + 's ago' : 'none yet';
         countsEl.textContent = d.rx_bytes + ' B / ' + d.valid_frames + ' frames (' + age + ')';
         if (d.env && d.env.present && d.env.temperature_c !== null) {
-          tempEl.textContent = d.env.temperature_c.toFixed(1) + ' \u00B0C';
-          pressEl.textContent = d.env.pressure_hpa.toFixed(1) + ' hPa';
-          envChipEl.textContent = 'sensor: ' + d.env.chip + ' @ 0x' + d.env.i2c_addr.toString(16);
+          const t = Number(d.env.temperature_c);
+          const p = Number(d.env.pressure_hpa);
+          sessionTempMin = sessionTempMin === null ? t : Math.min(sessionTempMin, t);
+          sessionTempMax = sessionTempMax === null ? t : Math.max(sessionTempMax, t);
+          tempEl.textContent = t.toFixed(1) + ' \u00B0C';
+          tempSubEl.textContent =
+            t.toFixed(2) + ' \u00B0C (' + sessionTempMin.toFixed(2) + '\u2013' + sessionTempMax.toFixed(2) + ')';
+          pressEl.textContent = p.toFixed(1) + ' hPa';
+          envChipEl.textContent =
+            p.toFixed(2) + ' hPa \u2022 ' + d.env.chip + ' @ 0x' + d.env.i2c_addr.toString(16);
         } else {
           tempEl.textContent = '-- \u00B0C';
+          tempSubEl.textContent = 'exact: --';
           pressEl.textContent = '-- hPa';
           envChipEl.textContent = 'sensor: not found (GPIO14/15)';
         }
@@ -159,6 +211,16 @@ namespace {
         if (Array.isArray(d.logs) && d.logs.length > 0) {
           logPre.textContent = d.logs.join('\n');
         }
+        if (d.gpio13) {
+          gpio13Status.textContent = 'Mode: ' + d.gpio13.mode + ' \u2022 digitalRead(13): ' + (d.gpio13.level ? 'HIGH (1)' : 'LOW (0)');
+        }
+      } catch (_) {}
+    }
+
+    async function setGpio13(mode) {
+      try {
+        await fetch('/api/gpio13?mode=' + encodeURIComponent(mode), { method: 'POST' });
+        await refresh();
       } catch (_) {}
     }
 
@@ -198,6 +260,30 @@ namespace {
       }
     });
 
+    captureBtn.addEventListener('click', async () => {
+      captureBtn.disabled = true;
+      camStatus.textContent = 'Capturing...';
+      try {
+        const res = await fetch('/api/capture?t=' + Date.now(), { cache: 'no-store' });
+        if (!res.ok) {
+          const msg = await res.text();
+          throw new Error(msg || ('HTTP ' + res.status));
+        }
+        const blob = await res.blob();
+        if (lastCamUrl) URL.revokeObjectURL(lastCamUrl);
+        lastCamUrl = URL.createObjectURL(blob);
+        camImg.src = lastCamUrl;
+        camImg.style.display = 'block';
+        camPlaceholder.style.display = 'none';
+        const kb = (blob.size / 1024).toFixed(1);
+        camStatus.textContent = 'Captured ' + kb + ' KB at ' + new Date().toLocaleTimeString();
+      } catch (e) {
+        camStatus.textContent = 'Capture error: ' + e.message;
+      } finally {
+        captureBtn.disabled = false;
+      }
+    });
+
     refresh();
     setInterval(refresh, 500);
   </script>
@@ -224,6 +310,11 @@ void WebDashboard::init() {
     doc["valid_frames"]      = snap.valid_frames;
     doc["last_frame_age_ms"] = snap.last_frame_age_ms;
     doc["uptime_s"]          = millis() / 1000;
+    doc["camera_ready"]      = CameraService::isReady();
+
+    JsonObject g13 = doc["gpio13"].to<JsonObject>();
+    g13["mode"]  = gpio13ModeLabel;
+    g13["level"] = digitalRead(13);
 
     EnvSnapshot env = Bmp280Sensor::getSnapshot();
     JsonObject envObj = doc["env"].to<JsonObject>();
@@ -286,6 +377,59 @@ void WebDashboard::init() {
     String json;
     serializeJson(resp, json);
     server.send(ok ? 200 : 502, "application/json", json);
+  });
+
+  server.on("/api/capture", HTTP_GET, []() {
+    if (!CameraService::isReady()) {
+      server.send(503, "text/plain", "Camera not initialized");
+      return;
+    }
+
+    camera_fb_t* fb = CameraService::capture();
+    if (!fb) {
+      server.send(500, "text/plain", "Camera capture failed");
+      return;
+    }
+
+    server.sendHeader("Cache-Control", "no-store");
+    server.setContentLength(fb->len);
+    server.send(200, "image/jpeg", "");
+
+    WiFiClient client = server.client();
+    size_t sent = 0;
+    while (sent < fb->len && client.connected()) {
+      size_t n = client.write(fb->buf + sent, fb->len - sent);
+      if (n == 0) break;
+      sent += n;
+    }
+
+    CameraService::release(fb);
+  });
+
+  server.on("/api/gpio13", HTTP_POST, []() {
+    String mode = server.arg("mode");
+    if (mode == "high") {
+      pinMode(13, OUTPUT);
+      digitalWrite(13, HIGH);
+      gpio13ModeLabel = "OUTPUT HIGH";
+    } else if (mode == "low") {
+      pinMode(13, OUTPUT);
+      digitalWrite(13, LOW);
+      gpio13ModeLabel = "OUTPUT LOW";
+    } else if (mode == "pullup") {
+      pinMode(13, INPUT_PULLUP);
+      gpio13ModeLabel = "INPUT_PULLUP";
+    } else {
+      pinMode(13, INPUT);
+      gpio13ModeLabel = "INPUT";
+    }
+
+    JsonDocument resp;
+    resp["mode"]  = gpio13ModeLabel;
+    resp["level"] = digitalRead(13);
+    String json;
+    serializeJson(resp, json);
+    server.send(200, "application/json", json);
   });
 
   server.begin();

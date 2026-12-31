@@ -27,7 +27,7 @@ Modular PlatformIO (Arduino framework) firmware for an **AI-Thinker ESP32-CAM** 
 | `CSB` | `3V3` (or open if the module pulls it up) | Selects I2C mode |
 | `SDO` | `GND` | I2C address `0x76` (`3V3` → `0x77`) |
 
-Readings appear on the dashboard and under `env` in `GET /api/status`. Mount the BMP280 a few cm away from the ESP32-CAM so board heat doesn't skew the temperature.
+Readings appear on the dashboard (with `0.01 °C` / `0.01 hPa` precision subtext and session min–max) and under `env` in `GET /api/status`. The sensor runs in normal mode with `1000 ms` standby sleep and `IIR x4` filtering (<2.5% active duty cycle to minimize self-heating), and its `env_temp_c` / `env_pressure_hpa` values are automatically piggybacked onto the 60-second `POST /api/heartbeat` payload when `REPORT_TO_URL` or `HEALTH_REPORT_URL` is configured. Mount the BMP280 a few cm away from the ESP32-CAM so board heat doesn't skew the temperature.
 
 ### Full ESP32-CAM GPIO Map
 
@@ -94,7 +94,11 @@ Browse to **`http://<esp32-ip>/`** (printed on Serial at boot, or check your rou
 
 ## Event Collector Server (`server/`)
 
-A lightweight **Node.js 22 + Express + SQLite** Docker service in `server/` receives radar events (`POST /api/radar`) and 60-second device health heartbeats (`POST /api/heartbeat`) from the ESP32, persisting them into a named Docker volume (`ld2420_radar_data`) with a live Bootstrap 5.3 + Chart.js pattern dashboard.
+A lightweight **Node.js 22 + Express + SQLite** Docker service in `server/` receives radar events (`POST /api/radar`) and 60-second device health + BMP280 environment heartbeats (`POST /api/heartbeat`) from the ESP32, persisting them into a named Docker volume (`ld2420_radar_data`) with a live Bootstrap 5.3 + Chart.js pattern & room-environment dashboard.
+
+- **Data Retention Note:**
+  - `radar_events` (motion/visit rows) are kept until manually cleared from the UI (`Clear Database`).
+  - `device_health` (60 s MCU telemetry + BMP280 `env_temp_c` / `env_pressure_hpa` history) uses an **implicit 30-day rolling retention** (`HEALTH_RETENTION_DAYS = 30` in `server/src/db.js`, ~43k rows/month) and is untouched by `Clear Database`. Adjust `HEALTH_RETENTION_DAYS` in `server/src/db.js` (or split environment history into its own retention policy) if different retention windows are needed later.
 
 - **Deploy via Arcane (GitOps on Proxmox):**
   1. Connect your GitHub repository in **Arcane**.

@@ -2,6 +2,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 
+// Implicit 30-day retention for 60s heartbeat + BMP280 environment rows (~43k rows/month)
+const HEALTH_RETENTION_DAYS = 30;
+const HEALTH_RETENTION_MS = HEALTH_RETENTION_DAYS * 24 * 3600 * 1000;
+
 /**
  * Opens the SQLite database, ensures the schema exists, and returns small
  * repository functions. All SQL lives in this file.
@@ -29,24 +33,40 @@ function openDb(dbPath) {
       ON radar_events(received_at);
 
     CREATE TABLE IF NOT EXISTS device_health (
-      id            INTEGER PRIMARY KEY AUTOINCREMENT,
-      received_at   INTEGER NOT NULL,
-      device_id     TEXT    NOT NULL,
-      uptime_s      INTEGER NOT NULL,
-      free_heap_kb  INTEGER NOT NULL,
-      min_heap_kb   INTEGER NOT NULL,
-      free_psram_kb INTEGER NOT NULL,
-      rssi_dbm      INTEGER NOT NULL,
-      cpu0_pct      INTEGER NOT NULL,
-      cpu1_pct      INTEGER NOT NULL,
-      chip_temp_c   REAL,
-      reset_reason  TEXT,
-      source_ip     TEXT
+      id               INTEGER PRIMARY KEY AUTOINCREMENT,
+      received_at      INTEGER NOT NULL,
+      device_id        TEXT    NOT NULL,
+      uptime_s         INTEGER NOT NULL,
+      free_heap_kb     INTEGER NOT NULL,
+      min_heap_kb      INTEGER NOT NULL,
+      free_psram_kb    INTEGER NOT NULL,
+      rssi_dbm         INTEGER NOT NULL,
+      cpu0_pct         INTEGER NOT NULL,
+      cpu1_pct         INTEGER NOT NULL,
+      chip_temp_c      REAL,
+      env_temp_c       REAL,
+      env_pressure_hpa REAL,
+      reset_reason     TEXT,
+      source_ip        TEXT
     );
 
     CREATE INDEX IF NOT EXISTS idx_device_health_dev_time
       ON device_health(device_id, received_at);
+
+    CREATE INDEX IF NOT EXISTS idx_device_health_received_at
+      ON device_health(received_at);
   `);
+
+  // Backward-compatible migration for existing SQLite volumes created before BMP280 logging
+  const existingCols = new Set(
+    db.prepare(`PRAGMA table_info(device_health)`).all().map((c) => c.name)
+  );
+  if (!existingCols.has('env_temp_c')) {
+    db.exec(`ALTER TABLE device_health ADD COLUMN env_temp_c REAL`);
+  }
+  if (!existingCols.has('env_pressure_hpa')) {
+    db.exec(`ALTER TABLE device_health ADD COLUMN env_pressure_hpa REAL`);
+  }
 
   const stmt = {
     insert: db.prepare(`
@@ -80,10 +100,12 @@ function openDb(dbPath) {
     insertHealth: db.prepare(`
       INSERT INTO device_health (
         received_at, device_id, uptime_s, free_heap_kb, min_heap_kb, free_psram_kb,
-        rssi_dbm, cpu0_pct, cpu1_pct, chip_temp_c, reset_reason, source_ip
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        rssi_dbm, cpu0_pct, cpu1_pct, chip_temp_c, env_temp_c, env_pressure_hpa,
+        reset_reason, source_ip
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `),
     pruneHealth: db.prepare(`DELETE FROM device_health WHERE received_at < ?`),
+    firstHealthAt: db.prepare(`SELECT MIN(received_at) AS first_at FROM device_health`),
     latestHealthByDevice: db.prepare(`
       SELECT *
       FROM device_health
@@ -95,6 +117,13 @@ function openDb(dbPath) {
       FROM device_health
       ORDER BY id DESC
       LIMIT ?
+    `),
+    envBetween: db.prepare(`
+      SELECT id, received_at, device_id, env_temp_c, env_pressure_hpa
+      FROM device_health
+      WHERE received_at >= ? AND received_at <= ?
+        AND (env_temp_c IS NOT NULL OR env_pressure_hpa IS NOT NULL)
+      ORDER BY received_at ASC, id ASC
     `),
   };
 
@@ -123,18 +152,22 @@ function openDb(dbPath) {
         h.rssiDbm,
         h.cpu0Pct,
         h.cpu1Pct,
-        h.chipTempC,
+        h.chipTempC ?? null,
+        h.envTempC ?? null,
+        h.envPressureHpa ?? null,
         h.resetReason,
         h.sourceIp
       );
-      // Keep last 7 days of 60s heartbeats so the DB stays tiny
-      stmt.pruneHealth.run(h.receivedAt - 7 * 24 * 3600 * 1000);
+      // Keep last 30 days of 60s heartbeats + BMP280 environment readings
+      stmt.pruneHealth.run(h.receivedAt - HEALTH_RETENTION_MS);
       return Number(r.lastInsertRowid);
     },
+    getFirstDeviceHealthAt: () => stmt.firstHealthAt.get()?.first_at || null,
     listLatestDeviceHealth: () => stmt.latestHealthByDevice.all(),
     listDeviceHealthHistory: (limit) => stmt.recentHealth.all(limit),
+    listEnvBetween: (startMs, endMs) => stmt.envBetween.all(startMs, endMs),
     close: () => db.close(),
   };
 }
 
-module.exports = { openDb };
+module.exports = { openDb, HEALTH_RETENTION_DAYS };

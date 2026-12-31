@@ -8,6 +8,10 @@ const modeTimelineBtn = document.getElementById('modeTimelineBtn');
 const modeHourlyBtn = document.getElementById('modeHourlyBtn');
 const chartTitleEl = document.getElementById('chartTitle');
 const bucketBadgeEl = document.getElementById('bucketBadge');
+const envCardEl = document.getElementById('envCard');
+const envStepBadgeEl = document.getElementById('envStepBadge');
+const envStatsLineEl = document.getElementById('envStatsLine');
+const resetEnvZoomBtn = document.getElementById('resetEnvZoomBtn');
 const modalEl = document.getElementById('confirmModal');
 const confirmModal = bootstrap.Modal.getOrCreateInstance(modalEl);
 
@@ -302,10 +306,13 @@ function fmtUptime(sec) {
   return `${m}m`;
 }
 
-async function loadDeviceHealth() {
+async function loadDeviceHealth({ resetZoom = false } = {}) {
   if (isModalOpen) return;
   try {
-    const res = await fetch('/api/heartbeat', { credentials: 'same-origin' });
+    const win = winSel.value;
+    const res = await fetch(`/api/heartbeat?window=${encodeURIComponent(win)}`, {
+      credentials: 'same-origin',
+    });
     const ct = res.headers.get('content-type') || '';
     if (!res.ok || !ct.includes('application/json')) return;
     const data = await res.json();
@@ -313,39 +320,214 @@ async function loadDeviceHealth() {
     if (!data.devices || data.devices.length === 0) {
       box.className = 'd-none mb-3';
       box.innerHTML = '';
-      return;
+    } else {
+      box.className = 'd-flex flex-column gap-2 mb-3';
+      box.innerHTML = data.devices
+        .map((dev) => {
+          const badge = dev.online
+            ? '<span class="badge text-bg-success">ONLINE</span>'
+            : '<span class="badge text-bg-danger">OFFLINE</span>';
+          const envTempPart =
+            dev.env_temp_c !== null && typeof dev.env_temp_c === 'number'
+              ? `<span>Temp: <strong class="text-body">${dev.env_temp_c.toFixed(2)}&deg;C</strong></span>`
+              : '';
+          const envPressPart =
+            dev.env_pressure_hpa !== null && typeof dev.env_pressure_hpa === 'number'
+              ? `<span>Baro: <strong class="text-body">${dev.env_pressure_hpa.toFixed(2)} hPa</strong></span>`
+              : '';
+          const chipTempPart =
+            dev.chip_temp_c !== null && typeof dev.chip_temp_c === 'number'
+              ? `<span>MCU: <strong class="text-body">${dev.chip_temp_c}&deg;C</strong></span>`
+              : '';
+          return (
+            `<div class="card border-secondary-subtle"><div class="card-body py-2 px-3 d-flex flex-wrap align-items-center gap-3 small text-secondary">` +
+            `<div class="d-flex align-items-center gap-2">${badge}<strong class="text-body">${dev.device_id}</strong></div>` +
+            envTempPart +
+            envPressPart +
+            `<span>CPU: <strong class="text-body">${dev.cpu0_pct}% / ${dev.cpu1_pct}%</strong></span>` +
+            `<span>Free RAM: <strong class="text-body">${dev.free_heap_kb} KB</strong> (min ${dev.min_heap_kb} KB)</span>` +
+            `<span>Wi-Fi: <strong class="text-body">${dev.rssi_dbm} dBm</strong></span>` +
+            `<span>Uptime: <strong class="text-body">${fmtUptime(dev.uptime_s)}</strong></span>` +
+            chipTempPart +
+            `<span>Reset: <code>${dev.reset_reason || '—'}</code></span>` +
+            `<span class="ms-auto">seen ${dev.age_s}s ago</span>` +
+            `</div></div>`
+          );
+        })
+        .join('');
     }
 
-    box.className = 'd-flex flex-column gap-2 mb-3';
-    box.innerHTML = data.devices
-      .map((dev) => {
-        const badge = dev.online
-          ? '<span class="badge text-bg-success">ONLINE</span>'
-          : '<span class="badge text-bg-danger">OFFLINE</span>';
-        const tempPart =
-          dev.chip_temp_c !== null && typeof dev.chip_temp_c === 'number'
-            ? `<span>Temp: <strong class="text-body">${dev.chip_temp_c}&deg;C</strong></span>`
-            : '';
-        return (
-          `<div class="card border-secondary-subtle"><div class="card-body py-2 px-3 d-flex flex-wrap align-items-center gap-3 small text-secondary">` +
-          `<div class="d-flex align-items-center gap-2">${badge}<strong class="text-body">${dev.device_id}</strong></div>` +
-          `<span>CPU: <strong class="text-body">${dev.cpu0_pct}% / ${dev.cpu1_pct}%</strong></span>` +
-          `<span>Free RAM: <strong class="text-body">${dev.free_heap_kb} KB</strong> (min ${dev.min_heap_kb} KB)</span>` +
-          `<span>Wi-Fi: <strong class="text-body">${dev.rssi_dbm} dBm</strong></span>` +
-          `<span>Uptime: <strong class="text-body">${fmtUptime(dev.uptime_s)}</strong></span>` +
-          tempPart +
-          `<span>Reset: <code>${dev.reset_reason || '—'}</code></span>` +
-          `<span class="ms-auto">seen ${dev.age_s}s ago</span>` +
-          `</div></div>`
-        );
-      })
-      .join('');
+    renderEnvChart(data.env_history, { resetZoom });
   } catch {
     // Keep radar pattern UI completely unaffected if telemetry fetch fails
   }
 }
 
-[winSel, closeInput, lingerInput].forEach((el) =>
+let envChart = null;
+let activeEnvPoints = [];
+
+function syncEnvZoomButton() {
+  if (!envChart || typeof envChart.isZoomedOrPanned !== 'function') return;
+  resetEnvZoomBtn.classList.toggle('d-none', !envChart.isZoomedOrPanned());
+}
+
+function fmtEnvAxisLabel(ms, tz, sameDay) {
+  const full = fmtDate(ms, tz); // "YYYY-MM-DD HH:mm:ss"
+  return sameDay ? full.slice(11, 16) : full.slice(5, 16);
+}
+
+function renderEnvChart(envHistory, { resetZoom = false } = {}) {
+  if (!envHistory || !Array.isArray(envHistory.points) || envHistory.points.length === 0) {
+    envCardEl.classList.add('d-none');
+    return;
+  }
+
+  envCardEl.classList.remove('d-none');
+  const { points, stats, step_label: stepLabel, tz } = envHistory;
+  activeEnvPoints = points;
+  envStepBadgeEl.textContent = stepLabel;
+
+  const statParts = [];
+  if (stats && typeof stats.temp_min === 'number' && typeof stats.temp_max === 'number') {
+    statParts.push(`Temp: ${stats.temp_min.toFixed(2)}\u2013${stats.temp_max.toFixed(2)} \u00B0C`);
+  }
+  if (stats && typeof stats.pressure_min === 'number' && typeof stats.pressure_max === 'number') {
+    statParts.push(`Baro: ${stats.pressure_min.toFixed(2)}\u2013${stats.pressure_max.toFixed(2)} hPa`);
+  }
+  envStatsLineEl.textContent = statParts.join(' \u2022 ');
+
+  const firstDay = fmtDate(points[0].ts, tz).slice(0, 10);
+  const lastDay = fmtDate(points[points.length - 1].ts, tz).slice(0, 10);
+  const sameDay = firstDay === lastDay;
+
+  const labels = points.map((p) => fmtEnvAxisLabel(p.ts, tz, sameDay));
+  const tempData = points.map((p) => p.temp_c);
+  const pressData = points.map((p) => p.pressure_hpa);
+
+  if (envChart) {
+    if (!resetZoom && typeof envChart.isZoomedOrPanned === 'function' && envChart.isZoomedOrPanned()) {
+      return;
+    }
+    envChart.data.labels = labels;
+    envChart.data.datasets[0].data = tempData;
+    envChart.data.datasets[1].data = pressData;
+    if (resetZoom && typeof envChart.resetZoom === 'function') {
+      envChart.resetZoom('none');
+    }
+    envChart.update('none');
+    syncEnvZoomButton();
+    return;
+  }
+
+  const ctx = document.getElementById('envChart');
+  envChart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [
+        {
+          label: 'Temperature (\u00B0C)',
+          data: tempData,
+          yAxisID: 'yTemp',
+          borderColor: '#fb923c',
+          backgroundColor: 'rgba(251, 146, 60, 0.15)',
+          borderWidth: 2,
+          pointRadius: points.length > 120 ? 0 : 2,
+          pointHoverRadius: 4,
+          tension: 0.25,
+          spanGaps: true,
+        },
+        {
+          label: 'Pressure (hPa)',
+          data: pressData,
+          yAxisID: 'yPress',
+          borderColor: '#38bdf8',
+          backgroundColor: 'rgba(56, 189, 248, 0.15)',
+          borderWidth: 2,
+          pointRadius: points.length > 120 ? 0 : 2,
+          pointHoverRadius: 4,
+          tension: 0.25,
+          spanGaps: true,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      scales: {
+        x: {
+          grid: { color: 'rgba(148,163,184,0.08)' },
+          ticks: {
+            color: '#94a3b8',
+            maxRotation: 40,
+            autoSkip: true,
+            maxTicksLimit: 14,
+          },
+        },
+        yTemp: {
+          type: 'linear',
+          position: 'left',
+          grace: '15%',
+          grid: { color: 'rgba(148,163,184,0.12)' },
+          ticks: {
+            color: '#fb923c',
+            callback: (v) => `${Number(v).toFixed(2)}\u00B0`,
+          },
+        },
+        yPress: {
+          type: 'linear',
+          position: 'right',
+          grace: '15%',
+          grid: { drawOnChartArea: false },
+          ticks: {
+            color: '#38bdf8',
+            callback: (v) => `${Number(v).toFixed(1)}`,
+          },
+        },
+      },
+      plugins: {
+        legend: { labels: { color: '#cbd5e1', boxWidth: 12 } },
+        tooltip: {
+          callbacks: {
+            title: (items) => {
+              const p = activeEnvPoints[items[0]?.dataIndex];
+              return p ? fmtDate(p.ts, tz) : items[0]?.label || '';
+            },
+            label: (item) => {
+              if (item.parsed.y === null || item.parsed.y === undefined) return '';
+              const unit = item.dataset.yAxisID === 'yTemp' ? '\u00B0C' : 'hPa';
+              return `${item.dataset.label.split(' ')[0]}: ${item.parsed.y.toFixed(2)} ${unit}`;
+            },
+          },
+        },
+        zoom: {
+          limits: {
+            x: { min: 'original', max: 'original', minRange: 3 },
+          },
+          pan: {
+            enabled: true,
+            mode: 'x',
+            onPanComplete: syncEnvZoomButton,
+          },
+          zoom: {
+            wheel: { enabled: true },
+            pinch: { enabled: true },
+            mode: 'x',
+            onZoomComplete: syncEnvZoomButton,
+          },
+        },
+      },
+    },
+  });
+}
+
+winSel.addEventListener('change', () => {
+  loadPatterns({ resetZoom: true });
+  loadDeviceHealth({ resetZoom: true });
+});
+
+[closeInput, lingerInput].forEach((el) =>
   el.addEventListener('change', () => loadPatterns({ resetZoom: true }))
 );
 
@@ -369,12 +551,19 @@ resetZoomBtn.addEventListener('click', () => {
   }
 });
 
+resetEnvZoomBtn.addEventListener('click', () => {
+  if (envChart && typeof envChart.resetZoom === 'function') {
+    envChart.resetZoom();
+    syncEnvZoomButton();
+  }
+});
+
 loadPatterns({ resetZoom: true });
-loadDeviceHealth();
+loadDeviceHealth({ resetZoom: true });
 setInterval(() => {
   if (liveChk.checked && !document.hidden) {
     loadPatterns({ resetZoom: false });
-    loadDeviceHealth();
+    loadDeviceHealth({ resetZoom: false });
   }
 }, 5000);
 

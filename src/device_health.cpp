@@ -1,4 +1,5 @@
 #include "device_health.h"
+#include "bmp280_sensor.h"
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
@@ -165,6 +166,12 @@ void DeviceHealth::update() {
   doc["cpu0_pct"]      = (int)latestCpu0Pct;
   doc["cpu1_pct"]      = (int)latestCpu1Pct;
   doc["reset_reason"]  = resetReasonLabel(esp_reset_reason());
+
+  EnvSnapshot env = Bmp280Sensor::getSnapshot();
+  if (env.present && !isnan(env.temperature_c) && !isnan(env.pressure_hpa)) {
+    doc["env_temp_c"]       = serialized(String(env.temperature_c, 2));
+    doc["env_pressure_hpa"] = serialized(String(env.pressure_hpa, 2));
+  }
 
   String payload;
   serializeJson(doc, payload);

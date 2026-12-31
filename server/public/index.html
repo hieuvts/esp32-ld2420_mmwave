@@ -95,6 +95,27 @@
       </div>
     </div>
 
+    <!-- BMP280 Environment History Chart (auto-shown once env_temp_c / env_pressure_hpa arrive) -->
+    <div id="envCard" class="card border-secondary-subtle mb-4 d-none">
+      <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2 py-2">
+        <div class="d-flex align-items-center gap-2">
+          <span class="fw-semibold small">Room Environment (BMP280)</span>
+          <span id="envStepBadge" class="badge text-bg-secondary fw-normal">1m</span>
+        </div>
+        <div class="d-flex align-items-center flex-wrap gap-2">
+          <span id="envStatsLine" class="text-secondary" style="font-size:0.78rem;"></span>
+          <button id="resetEnvZoomBtn" type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 d-none" style="font-size:0.76rem;">
+            Reset Zoom
+          </button>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="chart-wrap">
+          <canvas id="envChart"></canvas>
+        </div>
+      </div>
+    </div>
+
     <!-- Stitched Visits Table -->
     <div class="card border-secondary-subtle mb-4">
       <div class="card-header py-2 fw-semibold small">Recent Visits (Stitched Sessions)</div>
