@@ -6,7 +6,7 @@ const toFloat = (v, digits = 2) =>
   v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))
     ? Number(Number(v).toFixed(digits))
     : null;
-const ONLINE_THRESHOLD_MS = 150000; // 2.5 minutes (allows 2 missed 60s heartbeats before marking offline)
+const ONLINE_THRESHOLD_MS = 5 * 60 * 1000 + 30 * 1000; // 5m 30s (5-minute heartbeat + 30s grace)
 
 // POST & GET /api/heartbeat (aliased to /api/device-health for backwards compatibility)
 const HEARTBEAT_PATHS = ['/api/heartbeat', '/api/device-health'];

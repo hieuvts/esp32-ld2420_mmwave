@@ -364,7 +364,7 @@ function buildEnvSeries(rows, { startMs, endMs, tz = 'UTC', window = '24h' }) {
   const span = Math.max(HOUR, endMs - startMs);
 
   let bucketMs = 0;
-  let stepLabel = '1m';
+  let stepLabel = '5m';
   if (span > 7.5 * DAY) {
     bucketMs = HOUR;
     stepLabel = '1h avg';
@@ -378,7 +378,7 @@ function buildEnvSeries(rows, { startMs, endMs, tz = 'UTC', window = '24h' }) {
 
   let points;
   if (bucketMs === 0 || rows.length <= 720) {
-    if (rows.length <= 720) stepLabel = '1m';
+    if (rows.length <= 720) stepLabel = '5m';
     points = rows.map((r) => ({
       ts: r.received_at,
       temp_c: r.env_temp_c,

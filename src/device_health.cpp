@@ -15,7 +15,7 @@
 namespace {
   char gDeviceId[32]     = "esp32";
   char gEndpointUrl[160] = "";
-  uint32_t gIntervalSec  = 60;
+  uint32_t gIntervalSec  = 300;
   bool gStarted          = false;
 
   // Incremented by each core's FreeRTOS Idle task whenever that core has no work to run
@@ -135,13 +135,13 @@ void DeviceHealth::initFromSecrets() {
 #endif
 
 #if defined(HEALTH_REPORT_URL)
-  DeviceHealth::init(devId, HEALTH_REPORT_URL, 60000);
+  DeviceHealth::init(devId, HEALTH_REPORT_URL, 300000);
 #elif defined(REPORT_TO_URL)
   String derived = String(REPORT_TO_URL);
   int idx = derived.indexOf("/api/radar");
   if (idx > 0) {
     derived = derived.substring(0, idx) + "/api/heartbeat";
-    DeviceHealth::init(devId, derived.c_str(), 60000);
+    DeviceHealth::init(devId, derived.c_str(), 300000);
   }
 #endif
 }
@@ -167,8 +167,8 @@ void DeviceHealth::update() {
   doc["cpu1_pct"]      = (int)latestCpu1Pct;
   doc["reset_reason"]  = resetReasonLabel(esp_reset_reason());
 
-  EnvSnapshot env = Bmp280Sensor::getSnapshot();
-  if (env.present && !isnan(env.temperature_c) && !isnan(env.pressure_hpa)) {
+  EnvAverage env = Bmp280Sensor::consumeAverage();
+  if (env.valid && !isnan(env.temperature_c) && !isnan(env.pressure_hpa)) {
     doc["env_temp_c"]       = serialized(String(env.temperature_c, 2));
     doc["env_pressure_hpa"] = serialized(String(env.pressure_hpa, 2));
   }

@@ -3,10 +3,10 @@
 
 // Standalone, reusable ESP32 telemetry module (zero dependency on radar or dashboard modules).
 // Copy device_health.h + device_health.cpp into any ESP32 project:
-//   setup(): DeviceHealth::init("my-device", "http://<server>/api/heartbeat", 60000);
+//   setup(): DeviceHealth::init("my-device", "http://<server>/api/heartbeat", 300000);
 //   loop() : DeviceHealth::update();
 namespace DeviceHealth {
-  void init(const char* deviceId, const char* endpointUrl, uint32_t intervalMs = 60000);
+  void init(const char* deviceId, const char* endpointUrl, uint32_t intervalMs = 300000);
   void initFromSecrets();
   void update(); // Non-blocking; sends due heartbeat on the main loop thread (avoids multi-task WiFi/TLS collisions)
 }
